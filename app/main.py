@@ -661,6 +661,20 @@ async def lifespan(app: FastAPI):
         """
     )
 
+    # Quien consulto el brief de que lead, y cuando. El brief se arma al vuelo y no se guarda,
+    # asi que sin esta tabla no queda rastro de si el equipo lo usa o es una pantalla que nadie
+    # abre. SET NULL por lo mismo que consumo_api: el conteo sobrevive al lead, su telefono no.
+    await pool.execute(
+        """
+        CREATE TABLE IF NOT EXISTS brief_consultas (
+          id        bigserial PRIMARY KEY,
+          lead_id   varchar(255) REFERENCES leads_dataset(lead_id) ON DELETE SET NULL,
+          usuario   text NOT NULL,
+          creado_at timestamptz NOT NULL DEFAULT now()
+        )
+        """
+    )
+
     # Antiduplicado de las alertas de sistema. Espejo de lead_alertas pero SIN clave ajena: la
     # fuente muda no es el problema de ningun lead concreto, y colgarla de uno la borraria el
     # dia que ese lead desapareciera.
@@ -1750,7 +1764,7 @@ def build_brief(lead: dict, ultima_nota: Optional[dict] = None) -> dict:
 
 
 @app.post("/api/leads/{lead_id}/brief")
-async def generate_brief(lead_id: str, _=Depends(check_auth)):
+async def generate_brief(lead_id: str, usuario: str = Depends(check_auth)):
     pool = db.get_pool()
     row = await pool.fetchrow("SELECT * FROM leads_dataset WHERE lead_id = $1", lead_id)
     if not row:
@@ -1760,6 +1774,14 @@ async def generate_brief(lead_id: str, _=Depends(check_auth)):
         "ORDER BY creado_at DESC, id DESC LIMIT 1",
         lead_id,
     )
+    # Deja constancia de la consulta. El usuario sale del token de sesion, igual que el autor
+    # de las notas. Va en su try: que falle el registro no puede dejar al vendedor sin el
+    # brief justo antes de una llamada.
+    try:
+        await pool.execute(
+            "INSERT INTO brief_consultas (lead_id, usuario) VALUES ($1, $2)", lead_id, usuario)
+    except Exception as e:  # noqa: BLE001 — anotar no puede tumbar el brief
+        print(f"[brief] no se pudo anotar la consulta de {lead_id}: {e}", flush=True)
     return {"brief": build_brief(db.row_to_dict(row), dict(nota) if nota else None)}
 
 

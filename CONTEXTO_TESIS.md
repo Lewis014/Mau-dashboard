@@ -221,6 +221,16 @@ CREATE TABLE consumo_api (
   tokens_salida  INTEGER,           -- NULL en scoring: un embedding no genera texto
   duracion_ms    INTEGER NOT NULL
 );
+
+-- Quien consulto el brief de que lead, y cuando (boton «Generar brief»). El brief se arma
+-- al vuelo y no se guarda: esta tabla es el unico rastro de su uso. El usuario sale del token
+-- de sesion, no del cliente.
+CREATE TABLE brief_consultas (
+  id        BIGSERIAL PRIMARY KEY,
+  lead_id   VARCHAR(255) REFERENCES leads_dataset(lead_id) ON DELETE SET NULL,
+  usuario   TEXT NOT NULL,
+  creado_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 ```
 
 ### `n8n_chat_histories` (existente, de n8n)
