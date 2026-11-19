@@ -101,7 +101,9 @@ function avatar(nombre, cls = '', semilla) {
 }
 function nombreLead(l) { return l.contact_name || l.wa_display_name || ''; }
 
-/* Anillo de probabilidad. El color sigue el umbral de probColor, y el numero va dentro. */
+/* Anillo del score, de 0 a 100. El color sigue el umbral de probColor, y el numero va dentro.
+   Va sin «%» y sin la palabra «probabilidad» a proposito: el modelo ordena bien a los leads,
+   pero no esta calibrado, y un «77 %» se lee como una promesa que el numero no puede cumplir. */
 function scoreRing(pct, size = 32) {
   const grande = size >= 48;
   const sw = grande ? 5 : 3;
@@ -110,10 +112,10 @@ function scoreRing(pct, size = 32) {
   const off = c * (1 - Math.min(100, Math.max(0, pct)) / 100);
   const m = size / 2;
   return `<span class="ring${grande ? ' ring-lg' : ''}" style="width:${size}px;height:${size}px;--ring-color:${probColor(pct)}"
-      role="img" aria-label="${pct} por ciento de probabilidad de conversión" title="${pct}% de probabilidad de conversión">
+      role="img" aria-label="Score de conversión: ${pct} de 100" title="Score de conversión: ${pct} de 100">
     <svg viewBox="0 0 ${size} ${size}"><circle class="ring-bg" cx="${m}" cy="${m}" r="${r}"/>
       <circle class="ring-fg" cx="${m}" cy="${m}" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${off.toFixed(2)}" transform="rotate(-90 ${m} ${m})"/></svg>
-    <span class="ring-txt">${pct}${grande ? '<small>%</small>' : ''}</span></span>`;
+    <span class="ring-txt">${pct}</span></span>`;
 }
 
 function probColor(pct) {
@@ -444,13 +446,13 @@ async function loadDashboard() {
   poblarAnios(s.primer_lead);
   renderFrescura(s.fuente);
 
-  const prob = s.prob_promedio != null ? Math.round(s.prob_promedio * 100) + '<small>%</small>' : '—';
+  const prob = s.prob_promedio != null ? Math.round(s.prob_promedio * 100) : '—';
   const vencidos = s.seguimientos_vencidos || 0;
   $('kpi-grid').innerHTML = [
     kpi({ label: 'Total de leads', valor: s.total, pie: `${s.con_transcript} con conversación`, icono: 'users' }),
     kpi({ label: 'Calificados', valor: s.calificados, pie: `${s.total ? Math.round(s.calificados / s.total * 100) : 0} % del total`, icono: 'target' }),
     kpi({ label: 'Clientes', valor: s.clientes, pie: 'conversiones confirmadas', icono: 'award' }),
-    kpi({ label: 'Prob. de conversión', valor: prob, pie: `promedio de ${s.con_score} lead${s.con_score !== 1 ? 's' : ''} puntuados`, icono: 'gauge' }),
+    kpi({ label: 'Score medio', valor: prob, pie: `de 0 a 100 · ${s.con_score} lead${s.con_score !== 1 ? 's' : ''} puntuado${s.con_score !== 1 ? 's' : ''}`, icono: 'gauge' }),
     kpi({ label: 'Seguimientos vencidos', valor: vencidos, pie: 'siguiente paso con fecha pasada', icono: 'clock',
           cls: vencidos ? 'kpi-crit' : '', onclick: "goLeadsSeguimiento('vencido')",
           title: 'Ver los leads con el siguiente paso vencido' }),
@@ -1626,7 +1628,7 @@ async function loadDetail(leadId) {
         </div>
       </div>
       <div class="detail-score">${prob != null
-        ? scoreRing(prob, 64) + '<span class="hint">probabilidad de conversión</span>'
+        ? scoreRing(prob, 64) + '<span class="hint">score de conversión</span>'
         : (l.transcript
           ? `<button type="button" class="btn btn-secondary btn-sm" onclick="scoreDetail('${id}', this)">Calcular score</button>`
           : '<span class="hint">Sin conversación suficiente para puntuar</span>')}</div>
@@ -1981,7 +1983,7 @@ function renderBriefDoc(b) {
     <div class="bd-title">${esc(b.titulo)}</div>
     <div class="bd-sub">
       ${b.qualified ? '<span class="badge badge-green">Calificado</span>' : '<span class="badge badge-gray">No calificado</span>'}
-      ${prob != null ? `<span class="badge badge-blue">P(conversión): ${prob}%</span>` : ''}
+      ${prob != null ? `<span class="badge badge-blue">Score de conversión: ${prob}</span>` : ''}
     </div>
     <div class="bd-section"><h4>Datos de contacto</h4>${kvGrid(leadRows)}</div>
     ${b.perfil.length ? `<div class="bd-section"><h4>Perfil del negocio</h4>${kvGrid(b.perfil)}</div>` : ''}
@@ -2129,7 +2131,7 @@ function repartoCuerpo(p, dentro) {
   }
   if (!p.candidatos) {
     return `<div class="empty">${ico('check-circle')}<p>No hay leads que repartir: todos los puntuados ya tienen responsable.</p>
-      <p class="hint">Entran aquí los leads con probabilidad calculada, sin responsable y sin cerrar.
+      <p class="hint">Entran aquí los leads con score calculado, sin responsable y sin cerrar.
       Si esperabas ver alguno, quizá le falte el score.</p></div>`;
   }
 
@@ -2141,7 +2143,7 @@ function repartoCuerpo(p, dentro) {
     const afin = (f && f.afinidad_media != null) ? ` · afinidad ${(f.afinidad_media * 10).toFixed(1)}` : '';
     const pie = fuera
       ? 'fuera de este reparto'
-      : `${valor} esperadas · ${f ? f.abiertos : 0} abierto${f && f.abiertos === 1 ? '' : 's'}${afin}`;
+      : `suma de scores ${valor} · ${f ? f.abiertos : 0} abierto${f && f.abiertos === 1 ? '' : 's'}${afin}`;
     return `<button type="button" class="kpi kpi-link rp-card${fuera ? ' is-fuera' : ''}"
         onclick="alternarVendedor('${esc(v)}')"
         title="${fuera ? 'Volver a incluir a ' + cap(v) : 'Dejar a ' + cap(v) + ' fuera de este reparto'}">
@@ -2173,7 +2175,7 @@ function repartoCuerpo(p, dentro) {
     : '';
   const cabecera = `<div class="notice" style="margin-bottom:14px">${ico('info')}<div class="notice-body">
     ${explicacion}
-    La diferencia entre la mejor y la peor cartera es de <b>${(p.brecha || 0).toFixed(2)}</b> conversiones esperadas.
+    La suma de scores de la mejor y la de la peor cartera se diferencian en <b>${(p.brecha || 0).toFixed(2)}</b>.
     ${textoTope}${avisoPerfil}
   </div></div>`;
 
@@ -2207,7 +2209,7 @@ function repartoCuerpo(p, dentro) {
 
   return `<div class="kpi-grid">${tarjetas}</div>${cabecera}
     <div class="card"><div class="rp-scroll"><table class="table-plain">
-      <thead><tr><th class="num">#</th><th>Lead</th><th>P(conv.)</th>${esAfinidad ? '<th>Afinidad</th>' : '<th class="num rp-ronda">Ronda</th>'}<th>Responsable</th></tr></thead>
+      <thead><tr><th class="num">#</th><th>Lead</th><th>Score</th>${esAfinidad ? '<th>Afinidad</th>' : '<th class="num rp-ronda">Ronda</th>'}<th>Responsable</th></tr></thead>
       <tbody>${filas}</tbody>
     </table></div></div>${espera}`;
 }
