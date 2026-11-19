@@ -8,6 +8,7 @@ pesadas (scipy). Para una LogReg binaria, sigmoid(w.x + b) reproduce EXACTAMENTE
 
 Pipeline (identico al de entrenamiento y validacion del notebook):
     transcript -> OpenAI text-embedding-3-large (3072d) -> L2-normalize -> sigmoid(w.x + b)
+De la conversacion solo se puntua el tramo previo a la oferta de la demo (ver tramo_puntuable).
 
 Formato de leads_model.json (lo exporta la seccion 6 del notebook):
     {"coef": [...3072 floats...], "intercept": float,
@@ -21,6 +22,7 @@ Env:
 import json
 import math
 import os
+import re
 import time
 from functools import lru_cache
 from typing import Optional
@@ -31,6 +33,26 @@ MODEL_PATH = os.getenv(
 )
 EMBED_MODEL = os.getenv("EMBED_MODEL", "text-embedding-3-large")
 MAX_CHARS = 8000  # recorte defensivo por request de embeddings
+# Como se reconoce en la conversacion la oferta de la demo: por el enlace de reserva (LINK_DEMO
+# en app/catalog.py). Es la misma expresion con la que se valido el modelo; si el enlace cambia
+# de servicio, hay que cambiarla aqui y volver a validar.
+OFERTA_DEMO = re.compile(r"calendly", re.I)
+
+
+def tramo_puntuable(transcript: str) -> str:
+    """Lo que se puntua de una conversacion: todo lo anterior a la oferta de la demo.
+
+    Corta justo antes de la primera linea con el enlace de reserva o de la primera intervencion
+    de un agente humano, lo que ocurra primero; si no hay ninguna de las dos, va entera. Es el
+    mismo recorte con el que se valido el modelo sobre conversaciones reales. Lo que viene
+    despues ya contiene el desenlace (la confirmacion de la cita, el seguimiento del vendedor):
+    puntuarlo le sube el score a quien ya recibio la oferta, que es justo el lead que menos
+    falta hace subir en la lista, y deja de ser el numero que se valido.
+    """
+    lineas = [l for l in (transcript or "").split("\n") if l.strip()]
+    corte = next((i for i, l in enumerate(lineas)
+                  if l.startswith("AGENTE:") or OFERTA_DEMO.search(l)), len(lineas))
+    return "\n".join(lineas[:corte])
 
 
 @lru_cache(maxsize=1)
@@ -57,16 +79,18 @@ def _l2(v: list[float]) -> list[float]:
 
 
 def score_text(transcript: str) -> tuple[Optional[float], Optional[dict]]:
-    """Devuelve (P(conversion) en [0,1], consumo), o (None, None) si el transcript esta vacio.
+    """Devuelve (P(conversion) en [0,1], consumo), o (None, None) si no hay nada que puntuar.
 
-    `consumo` es lo que costo y tardo la llamada de embeddings, la unica de pago del scoring;
-    lo guarda quien llama (ver app/consumo.py).
+    Puntua solo el tramo previo a la oferta (ver tramo_puntuable). `consumo` es lo que costo y
+    tardo la llamada de embeddings, la unica de pago del scoring; lo guarda quien llama (ver
+    app/consumo.py).
     """
-    if not transcript or not transcript.strip():
+    texto = tramo_puntuable(transcript)
+    if not texto:
         return None, None
     m = _load_model()
     t0 = time.perf_counter()
-    emb, tokens = _embed(transcript)
+    emb, tokens = _embed(texto)
     consumo = {
         "modelo": EMBED_MODEL,
         "tokens_entrada": tokens,

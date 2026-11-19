@@ -11,10 +11,10 @@ Uso (dentro del contenedor del dashboard):
 
 Env: DB_* (Postgres compartido con n8n), OPENAI_API_KEY, MODEL_PATH, EMBED_MODEL.
 
-NOTA: el modelo esta entrenado sobre el proxy (ingles) y aun NO validado sobre los
-leads reales en espanol (bloqueado por el etiquetado de outcomes). El score que
-escribe este batch es utilizable, pero su calidad se confirma con la validacion
-(seccion 7 del notebook) una vez existan las etiquetas.
+NOTA: el modelo esta entrenado sobre el proxy (ingles) y se valido sobre los leads
+reales en espanol puntuando solo el tramo de la conversacion previo a la oferta de la
+demo. Ese mismo recorte es el que se aplica aqui (ver tramo_puntuable en app/scoring.py).
+Tras cambiar el recorte o el modelo hay que recalcular todos con --all.
 """
 import argparse
 import asyncio
