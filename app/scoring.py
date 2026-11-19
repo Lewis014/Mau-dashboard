@@ -21,6 +21,7 @@ Env:
 import json
 import math
 import os
+import time
 from functools import lru_cache
 from typing import Optional
 
@@ -41,12 +42,13 @@ def _load_model() -> dict:
     return m
 
 
-def _embed(text: str) -> list[float]:
+def _embed(text: str) -> tuple[list[float], int]:
+    """Embedding del texto y los tokens que cobro OpenAI por el."""
     from openai import OpenAI  # import perezoso: la API solo se necesita al puntuar
 
     client = OpenAI()  # usa OPENAI_API_KEY del entorno
     resp = client.embeddings.create(model=EMBED_MODEL, input=[text[:MAX_CHARS]])
-    return resp.data[0].embedding
+    return resp.data[0].embedding, resp.usage.total_tokens
 
 
 def _l2(v: list[float]) -> list[float]:
@@ -54,12 +56,23 @@ def _l2(v: list[float]) -> list[float]:
     return [x / norm for x in v]
 
 
-def score_text(transcript: str) -> Optional[float]:
-    """Devuelve P(conversion) en [0,1], o None si el transcript esta vacio."""
+def score_text(transcript: str) -> tuple[Optional[float], Optional[dict]]:
+    """Devuelve (P(conversion) en [0,1], consumo), o (None, None) si el transcript esta vacio.
+
+    `consumo` es lo que costo y tardo la llamada de embeddings, la unica de pago del scoring;
+    lo guarda quien llama (ver app/consumo.py).
+    """
     if not transcript or not transcript.strip():
-        return None
+        return None, None
     m = _load_model()
-    emb = _embed(transcript)
+    t0 = time.perf_counter()
+    emb, tokens = _embed(transcript)
+    consumo = {
+        "modelo": EMBED_MODEL,
+        "tokens_entrada": tokens,
+        "tokens_salida": None,  # un embedding no genera texto
+        "duracion_ms": round((time.perf_counter() - t0) * 1000),
+    }
     if len(emb) != len(m["coef"]):
         raise ValueError(
             f"Dim del embedding ({len(emb)}) != dim del modelo ({len(m['coef'])}); "
@@ -67,4 +80,4 @@ def score_text(transcript: str) -> Optional[float]:
         )
     x = _l2(emb) if m.get("l2_normalize", True) else emb
     z = m["intercept"] + sum(w * xi for w, xi in zip(m["coef"], x))
-    return 1.0 / (1.0 + math.exp(-z))
+    return 1.0 / (1.0 + math.exp(-z)), consumo

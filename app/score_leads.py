@@ -22,6 +22,7 @@ import os
 
 import asyncpg
 
+from app.consumo import registrar_consumo
 from app.scoring import score_text
 
 ADD_COLUMN_SQL = "ALTER TABLE leads_dataset ADD COLUMN IF NOT EXISTS conversion_prob real"
@@ -55,7 +56,7 @@ async def run(args: argparse.Namespace) -> None:
         ok = err = 0
         for r in rows:
             try:
-                p = await asyncio.to_thread(score_text, r["transcript"])
+                p, consumo = await asyncio.to_thread(score_text, r["transcript"])
             except Exception as e:  # noqa: BLE001
                 print(f"[err ] {r['lead_id']}: {e}")
                 err += 1
@@ -69,6 +70,8 @@ async def run(args: argparse.Namespace) -> None:
                     "UPDATE leads_dataset SET conversion_prob=$1, updated_at=NOW() WHERE lead_id=$2",
                     p, r["lead_id"],
                 )
+                await registrar_consumo(conn, "scoring", r["lead_id"],
+                                        getattr(args, "origen", "cli"), consumo)
                 print(f"[ok  ] {r['lead_id']}  P(conv)={p:.3f}")
             ok += 1
 
@@ -83,6 +86,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--all", action="store_true", help="Recalcula todos (por defecto solo los que tienen conversion_prob NULL).")
     p.add_argument("--only-lead", type=str, default=None, help="Puntua solo este lead_id.")
     p.add_argument("--dry-run", action="store_true", help="No escribe en DB; solo imprime.")
+    # Quien lanzo el scoring. Queda en consumo_api, igual que el origen de las pasadas.
+    p.set_defaults(origen="cli")
     return p.parse_args()
 
 

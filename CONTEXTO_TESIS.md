@@ -205,6 +205,22 @@ CREATE TABLE reparto_asignaciones (
   score       REAL,                    -- el conversion_prob del momento del reparto
   asignado_at TIMESTAMPTZ NOT NULL DEFAULT now()   -- base del futuro SLA de primer contacto
 );
+
+-- Una fila por llamada de pago (app/consumo.py): la extraccion con Claude y los embeddings
+-- del scoring, con los tokens que devolvio la API y lo que tardo. De aqui salen el costo y el
+-- tiempo reales por lead. SET NULL y no CASCADE: es contabilidad y sobrevive al lead, pero
+-- sin quedarse con su telefono. (pasadas_backfill.duracion_s guarda lo que tardo la pasada.)
+CREATE TABLE consumo_api (
+  id             BIGSERIAL PRIMARY KEY,
+  creado_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  lead_id        VARCHAR(255) REFERENCES leads_dataset(lead_id) ON DELETE SET NULL,
+  etapa          TEXT NOT NULL,     -- extraccion | scoring
+  origen         TEXT NOT NULL,     -- diaria | manual | cli
+  modelo         TEXT NOT NULL,
+  tokens_entrada INTEGER,
+  tokens_salida  INTEGER,           -- NULL en scoring: un embedding no genera texto
+  duracion_ms    INTEGER NOT NULL
+);
 ```
 
 ### `n8n_chat_histories` (existente, de n8n)

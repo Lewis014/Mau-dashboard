@@ -37,12 +37,15 @@ import asyncio
 import hashlib
 import json
 import os
+import time
 import urllib.parse
 import urllib.request
 from typing import Any, Optional
 
 import asyncpg
 import anthropic
+
+from app.consumo import registrar_consumo
 
 # ── Constantes de negocio ────────────────────────────────────────────────────
 
@@ -336,7 +339,13 @@ def transcript_from_n8n(rows: list[asyncpg.Record]) -> tuple[str, int, int]:
 
 # ── Extraccion ───────────────────────────────────────────────────────────────
 
-def extract_features(client: anthropic.Anthropic, transcript: str) -> dict:
+def extract_features(client: anthropic.Anthropic, transcript: str) -> tuple[dict, dict]:
+    """Devuelve (features, consumo): lo extraido y lo que costo y tardo la llamada.
+
+    El consumo sale de la propia respuesta de la API, que ya trae los tokens cobrados; lo
+    guarda quien llama (ver app/consumo.py).
+    """
+    t0 = time.perf_counter()
     msg = client.messages.create(
         model=EXTRACT_MODEL,
         max_tokens=1024,
@@ -345,9 +354,15 @@ def extract_features(client: anthropic.Anthropic, transcript: str) -> dict:
         tool_choice={"type": "tool", "name": "registrar_lead"},
         messages=[{"role": "user", "content": f"Transcripcion:\n\n{transcript}"}],
     )
+    consumo = {
+        "modelo": EXTRACT_MODEL,
+        "tokens_entrada": msg.usage.input_tokens,
+        "tokens_salida": msg.usage.output_tokens,
+        "duracion_ms": round((time.perf_counter() - t0) * 1000),
+    }
     for block in msg.content:
         if block.type == "tool_use" and block.name == "registrar_lead":
-            return dict(block.input)
+            return dict(block.input), consumo
     raise RuntimeError("El modelo no devolvio tool_use registrar_lead")
 
 
@@ -440,13 +455,14 @@ async def upsert_lead(conn: asyncpg.Connection, lead_id: str, session_id: str,
 REGISTRO_SQL = """
 INSERT INTO pasadas_backfill (
     origen, conversaciones, ultima_actividad,
-    nuevos, sin_cambios, descartados, errores, fallo
-) VALUES ($1, $2, to_timestamp($3::double precision), $4, $5, $6, $7, $8)
+    nuevos, sin_cambios, descartados, errores, fallo, duracion_s
+) VALUES ($1, $2, to_timestamp($3::double precision), $4, $5, $6, $7, $8, $9)
 """
 
 
 async def registrar_pasada(conn: asyncpg.Connection, origen: str, c: dict,
-                           fallo: Optional[str] = None) -> None:
+                           fallo: Optional[str] = None,
+                           duracion_s: Optional[float] = None) -> None:
     """Deja constancia de la pasada: cuando corrio, que trajo y hasta cuando llega la fuente.
 
     Existe porque sin esto no hay forma de saber si el dashboard esta al dia. Paso de verdad:
@@ -457,7 +473,7 @@ async def registrar_pasada(conn: asyncpg.Connection, origen: str, c: dict,
     await conn.execute(
         REGISTRO_SQL, origen, c.get("conversaciones"),
         float(ua) if (ua := c.get("ultima_actividad")) else None,
-        c.get("ok", 0), c.get("igual", 0), c.get("skip", 0), c.get("err", 0), fallo,
+        c.get("ok", 0), c.get("igual", 0), c.get("skip", 0), c.get("err", 0), fallo, duracion_s,
     )
 
 
@@ -485,7 +501,8 @@ async def process_one(args, conn, client, lead_id, transcript, total, substantiv
         c["skip"] += 1
         return
     try:
-        data = normalize(extract_features(client, transcript), message_count=total)
+        features, consumo = extract_features(client, transcript)
+        data = normalize(features, message_count=total)
     except Exception as e:  # noqa: BLE001
         print(f"[err ] {lead_id}: extraccion fallo -> {e}")
         c["err"] += 1
@@ -497,6 +514,9 @@ async def process_one(args, conn, client, lead_id, transcript, total, substantiv
         print("       " + json.dumps(data, ensure_ascii=False, default=str))
     else:
         await upsert_lead(conn, lead_id, session_id, data, transcript, first_ts)
+        # Despues del upsert y no antes: la fila apunta al lead, y uno recien llegado aun no
+        # existiria en la tabla.
+        await registrar_consumo(conn, "extraccion", lead_id, getattr(args, "origen", "cli"), consumo)
         mods = ",".join(data["modulos_interes"]) or "-"
         print(f"[ok  ] {lead_id}{tag}  msgs={total}  seg={data['segmento'] or '-'}  "
               f"rucs={data['num_rucs']}  mods={mods}  qual={data['qualified']}")
@@ -602,6 +622,7 @@ async def run_n8n(args, conn, client, c) -> None:
 
 
 async def run(args: argparse.Namespace) -> None:
+    inicio = time.monotonic()
     conn = await asyncpg.connect(
         host=os.getenv("DB_HOST", "postgres"),
         port=int(os.getenv("DB_PORT", "5432")),
@@ -663,7 +684,8 @@ async def run(args: argparse.Namespace) -> None:
         parcial = bool(args.dry_run or args.only_lead or args.limit)
         if (completada or fallo) and not parcial:
             try:
-                await registrar_pasada(conn, getattr(args, "origen", "cli"), c, fallo)
+                await registrar_pasada(conn, getattr(args, "origen", "cli"), c, fallo,
+                                       time.monotonic() - inicio)
             except Exception as e:  # noqa: BLE001 — anotar no puede tumbar la pasada
                 print(f"[registro] no se pudo anotar la pasada: {e}", flush=True)
         await conn.close()

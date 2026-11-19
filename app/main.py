@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from app import db
 from app.catalog import MODULOS, LINK_TRIAL, LINK_DEMO
+from app.consumo import registrar_consumo
 from app.scoring import score_text
 from app import reparto
 from app import afinidad
@@ -336,7 +337,8 @@ async def _tareas_diarias():
         if os.getenv("OPENAI_API_KEY"):
             try:
                 s = await _en_hilo(lambda: correr_scoring(
-                    argparse.Namespace(all=False, only_lead=None, dry_run=False)))
+                    argparse.Namespace(all=False, only_lead=None, dry_run=False,
+                                       origen="diaria")))
                 print(f"[scoring] puntuados={s['puntuados']} errores={s['errores']}", flush=True)
             except asyncio.CancelledError:
                 raise
@@ -634,6 +636,29 @@ async def lifespan(app: FastAPI):
     # por mucho que crezca el historial.
     await pool.execute(
         "CREATE INDEX IF NOT EXISTS idx_pasadas_backfill_at ON pasadas_backfill (corrida_at DESC)"
+    )
+    # Cuanto tardo la pasada entera, Chatwoot incluido. Las anteriores a esta columna se
+    # quedan en NULL, que es la verdad: no se midio.
+    await pool.execute("ALTER TABLE pasadas_backfill ADD COLUMN IF NOT EXISTS duracion_s real")
+
+    # Una fila por llamada de pago (extraccion con Claude, embeddings), con sus tokens y su
+    # duracion: ver app/consumo.py. `origen` dice quien la lanzo, con los mismos valores que
+    # pasadas_backfill (diaria | manual | cli). ON DELETE SET NULL y no CASCADE: es contabilidad
+    # y tiene que sobrevivir al lead, pero sin quedarse con su telefono si el lead se borra.
+    await pool.execute(
+        """
+        CREATE TABLE IF NOT EXISTS consumo_api (
+          id             bigserial PRIMARY KEY,
+          creado_at      timestamptz NOT NULL DEFAULT now(),
+          lead_id        varchar(255) REFERENCES leads_dataset(lead_id) ON DELETE SET NULL,
+          etapa          text NOT NULL,
+          origen         text NOT NULL,
+          modelo         text NOT NULL,
+          tokens_entrada integer,
+          tokens_salida  integer,
+          duracion_ms    integer NOT NULL
+        )
+        """
     )
 
     # Antiduplicado de las alertas de sistema. Espejo de lead_alertas pero SIN clave ajena: la
@@ -1815,7 +1840,7 @@ async def score_lead(lead_id: str, _=Depends(check_auth)):
     if not row["transcript"]:
         raise HTTPException(status_code=400, detail="Lead has no transcript to score")
     try:
-        prob = await asyncio.to_thread(score_text, row["transcript"])
+        prob, consumo = await asyncio.to_thread(score_text, row["transcript"])
     except FileNotFoundError:
         raise HTTPException(status_code=503, detail="Model file not available (MODEL_PATH)")
     except Exception as e:  # noqa: BLE001
@@ -1824,6 +1849,9 @@ async def score_lead(lead_id: str, _=Depends(check_auth)):
         "UPDATE leads_dataset SET conversion_prob=$1, updated_at=NOW() WHERE lead_id=$2",
         prob, lead_id,
     )
+    # Un transcript solo de espacios no llega a llamar a la API: no hay consumo que anotar.
+    if consumo:
+        await registrar_consumo(pool, "scoring", lead_id, "manual", consumo)
     return {"lead_id": lead_id, "conversion_prob": prob}
 
 
