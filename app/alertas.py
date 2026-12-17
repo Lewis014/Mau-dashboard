@@ -641,7 +641,8 @@ MOTIVOS_URGENTES = {
     "campana_empresa_p1": "Lead prioritario (equipo propio, más de 300 comprobantes o varias empresas). Ya tiene el enlace de la llamada",
     "campana_mediana": "Empresa mediana (más de 5 razones sociales o usa un ERP): no ofrecerle la prueba. Ya tiene el enlace de la llamada",
     "campana_startup_p1": "Startup que factura S/1 M o más al año. Ya tiene el enlace de la llamada",
-    "campana_sin_contador": "Empresa sin contador. Ya tiene el enlace de la llamada",
+    "campana_sin_contador": "Empresa sin contador, o pidió regularizar o que le lleven la contabilidad. Ya tiene el enlace de la llamada",
+    "campana_contador_p1": "Contador o estudio con 10 RUCs o más. Ya tiene el enlace de la llamada",
 }
 MOTIVOS_CAMPANA = set(MOTIVOS_URGENTES) - {"confirmar_hora"}
 ASUNTO_URGENTE = {
@@ -649,6 +650,7 @@ ASUNTO_URGENTE = {
     "pase_a_diego": "quiere hablar con alguien",
     "hora_llamada": "dijo a qué hora llamarlo",
     "ya_agendo": "dice que ya agendó",
+    "campana_contador_p1": "contador con 10 RUCs o más",
 }
 
 
