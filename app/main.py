@@ -370,15 +370,15 @@ async def _tareas_diarias():
 
 
 async def _tareas_frecuentes():
-    """Cada 5 minutos: avisa los leads urgentes de la feria PBF 2026; cada 30, refresca sus
-    conversaciones con hora.
+    """Cada 5 minutos: avisa los leads urgentes de la feria PBF 2026; cada 30, refresca las
+    conversaciones con hora de los leads que escribieron en las ultimas 48 horas.
 
     Va aparte de la pasada diaria porque un urgente (pidio cita y hay que confirmarle la hora
     en 2 horas) no puede esperar a las 07:00 del dia siguiente. Las conversaciones se traen sin
     Claude, asi que correr esto seguido no cuesta API.
     """
     from app.alertas import revisar_urgentes
-    from app.backfill import actualizar_transcripts_pbf
+    from app.backfill import actualizar_transcripts_recientes
 
     vuelta = 0
     while True:
@@ -396,13 +396,13 @@ async def _tareas_frecuentes():
 
         if vuelta % 6 == 0 and CHATWOOT_API_TOKEN_DISPONIBLE:
             try:
-                t = await _en_hilo(actualizar_transcripts_pbf)
+                t = await _en_hilo(actualizar_transcripts_recientes)
                 if t["actualizados"] or t["errores"]:
-                    print(f"[pbf-transcripts] {t}", flush=True)
+                    print(f"[transcripts-recientes] {t}", flush=True)
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001 — Chatwoot caido...
-                print(f"[pbf-transcripts] fallo: {e}", flush=True)
+                print(f"[transcripts-recientes] fallo: {e}", flush=True)
 
 
 CHATWOOT_API_TOKEN_DISPONIBLE = bool(os.getenv("CHATWOOT_API_TOKEN"))
@@ -779,6 +779,18 @@ async def lifespan(app: FastAPI):
           ADD COLUMN IF NOT EXISTS prioridad_motivo text,
           ADD COLUMN IF NOT EXISTS prioridad_at     timestamptz,
           ADD COLUMN IF NOT EXISTS transcript_ts    text
+        """
+    )
+
+    # Campañas de Meta dic-2026: de que anuncio vino el lead, segun el boton del primer
+    # mensaje. Las escribe el bot (migration_campanas_dic26.sql en contatech-aegis); se crean
+    # tambien aqui por lo mismo que las de la feria.
+    await pool.execute(
+        """
+        ALTER TABLE leads_dataset
+          ADD COLUMN IF NOT EXISTS fuente_anuncio    text,
+          ADD COLUMN IF NOT EXISTS tipo_probable     text,
+          ADD COLUMN IF NOT EXISTS fuente_anuncio_at timestamptz
         """
     )
 
@@ -1168,7 +1180,13 @@ async def stats(
                              AND transcript IS NOT NULL)            AS sin_etiquetas,
           AVG(conversion_prob)                                AS prob_promedio,
           COUNT(*) FILTER (WHERE conversion_prob IS NOT NULL) AS con_score,
-          COUNT(*) FILTER (WHERE transcript IS NOT NULL)      AS con_transcript,
+          -- Con conversacion guardada: tambien los que solo tienen transcript_ts. transcript lo
+          -- escribe el backfill solo para los leads con 2+ mensajes de 15+ caracteres (los que
+          -- se extraen con Claude), y los que tocan un boton y no siguen quedaban fuera: en
+          -- dic-2026 esto decia 83 de 208 con 176 conversaciones guardadas. sin_etiquetas
+          -- sigue mirando transcript a proposito: la cola de etiquetado no cambia.
+          COUNT(*) FILTER (WHERE transcript IS NOT NULL
+                              OR transcript_ts IS NOT NULL)   AS con_transcript,
           COUNT(*) FILTER (WHERE {vencido})                   AS seguimientos_vencidos
         FROM leads_dataset
         {where}
@@ -1190,6 +1208,12 @@ async def stats(
     outcomes = await pool.fetch(
         f"SELECT outcome, COUNT(*) AS n FROM leads_dataset {where} GROUP BY outcome", *args
     )
+    # De que anuncio de Meta vinieron (lo marca el bot desde dic-2026 por el boton del primer
+    # mensaje). Los leads anteriores no tienen fuente y no aparecen.
+    fuentes = await pool.fetch(
+        f"SELECT fuente_anuncio, COUNT(*) AS n FROM leads_dataset {where} "
+        "AND fuente_anuncio IS NOT NULL GROUP BY fuente_anuncio", *args
+    )
     # Sin el filtro de fecha: alimenta el selector de años del dashboard, que debe
     # ofrecer todo el historico aunque el rango activo sea de un solo mes.
     primer = await pool.fetchval(
@@ -1207,6 +1231,7 @@ async def stats(
         "por_tag": {r["tag"]: r["n"] for r in por_tag},
         "por_plan_estado": {r["plan_estado"]: r["n"] for r in planes},
         "por_outcome": {r["outcome"]: r["n"] for r in outcomes},
+        "por_fuente_anuncio": {r["fuente_anuncio"]: r["n"] for r in fuentes},
         "primer_lead": primer.isoformat() if primer else None,
         # Tampoco lleva el filtro de fecha: la frescura es del sistema entero, no del rango
         # que se este mirando. Acotar agosto no puede hacer que unos datos viejos parezcan
@@ -1356,8 +1381,12 @@ async def list_leads(
     items = []
     for r in rows:
         d = db.row_to_dict(r)
-        # No mandamos el transcript completo al navegador; solo si existe (para decidir si es puntuable).
-        d["has_transcript"] = bool(d.get("transcript"))
+        # No mandamos el transcript completo al navegador. has_transcript: si hay conversacion
+        # guardada que leer (tambien solo con hora); puntuable: si hay transcript que puntuar,
+        # que es lo que decide el boton «Calcular». El filtro has_transcript=true de la cola de
+        # etiquetado sigue mirando solo transcript (ver _filtros_leads).
+        d["puntuable"] = bool(d.get("transcript"))
+        d["has_transcript"] = bool(d.get("transcript") or d.get("transcript_ts"))
         d.pop("transcript", None)
         d.pop("transcript_ts", None)
         d.pop("pbf_datos", None)
@@ -1519,7 +1548,16 @@ async def get_lead(lead_id: str, _=Depends(check_auth)):
     row = await pool.fetchrow("SELECT * FROM leads_dataset WHERE lead_id = $1", lead_id)
     if not row:
         raise HTTPException(status_code=404, detail="Lead not found")
-    return db.row_to_dict(row)
+    d = db.row_to_dict(row)
+    # transcript es el texto que se extrajo y se puntua; solo existe para los leads con 2+
+    # mensajes de 15+ caracteres. El resto tiene su conversacion solo en transcript_ts, y quien
+    # lee transcript (leer_conversacion del MCP, que corre en la PC de cada vendedor) decia «no
+    # tiene conversacion guardada». Se llena aqui, en la respuesta, para no tener que repartir
+    # un MCP nuevo. puntuable conserva lo de antes: si hay transcript que puntuar.
+    d["puntuable"] = bool(d.get("transcript"))
+    if not d.get("transcript") and d.get("transcript_ts"):
+        d["transcript"] = d["transcript_ts"]
+    return d
 
 
 # Solo las etiquetas de ESTADO son hitos del embudo. El responsable y el canal describen al

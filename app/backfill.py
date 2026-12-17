@@ -209,6 +209,59 @@ def cw_messages(conv_id: int) -> list[dict]:
     return msgs
 
 
+def _source_id_del_contacto(contact_id: Any) -> str:
+    """El source_id del contacto en el inbox de WhatsApp ('PE.…'), o '' si no se pudo leer.
+
+    WhatsApp ya no manda el telefono de los usuarios con nombre de usuario (BSUID). Para ellos
+    el bot ('Message Extractor' en n8n) usa como lead_id el source_id del contacto en la
+    bandeja, y el listado de conversaciones no lo trae: hay que pedir el detalle del contacto.
+    """
+    try:
+        data = _cw_get(f"/contacts/{contact_id}")
+    except Exception as e:  # noqa: BLE001 — un contacto no tumba la pasada
+        print(f"[warn] contacto {contact_id}: no se pudo leer su source_id -> {e}")
+        return ""
+    contacto = data.get("payload") or data
+    for ci in contacto.get("contact_inboxes") or []:
+        if (ci.get("inbox") or {}).get("id") == CHATWOOT_INBOX and ci.get("source_id"):
+            return str(ci["source_id"]).strip()
+    return ""
+
+
+def conversaciones_por_lead(convs: list[dict], desde: Optional[float] = None) -> dict[str, list[int]]:
+    """Agrupa las conversaciones del inbox por lead_id, con la misma llave que usa el bot.
+
+    Un lead puede tener varias conversaciones: se juntan todas. La llave es el telefono sin
+    '+' o, si el contacto no tiene telefono, su source_id en la bandeja. Antes solo se miraba
+    el telefono y esos leads (el 15 % de diciembre) se quedaban sin conversacion guardada.
+    No se cae a sender.identifier ni a 'cw-<id>' como hace el bot en ultimo caso: el upsert del
+    backfill crearia con esa llave un lead que no es el que el bot tiene en la tabla.
+
+    desde (epoch): solo los leads con alguna conversacion movida desde entonces. Asi la pasada
+    corta pide el detalle de contacto solo para los pocos que escribieron hace poco.
+    """
+    por_contacto: dict[tuple, list[dict]] = {}
+    for cv in convs:
+        if cv.get("inbox_id") != CHATWOOT_INBOX:
+            continue
+        sender = (cv.get("meta") or {}).get("sender") or {}
+        phone = (sender.get("phone_number") or "").replace("+", "").strip()
+        clave = ("tel", phone) if phone else ("contacto", sender.get("id"))
+        if clave[1] in (None, ""):
+            continue
+        por_contacto.setdefault(clave, []).append(cv)
+
+    salida: dict[str, list[int]] = {}
+    for (tipo, valor), lista in por_contacto.items():
+        if desde is not None and not any(
+                isinstance(t := cv.get("last_activity_at"), (int, float)) and t >= desde for cv in lista):
+            continue
+        lead_id = valor if tipo == "tel" else _source_id_del_contacto(valor)
+        if lead_id:
+            salida.setdefault(lead_id, []).extend(cv["id"] for cv in lista)
+    return salida
+
+
 LOCAL_TZ = os.getenv("LOCAL_TZ", "America/Lima")
 
 # sender.id del bot detectado en la ultima pasada completa. La pasada corta de la feria trae
@@ -540,12 +593,8 @@ async def run_chatwoot(args, conn, client, c) -> None:
     c["conversaciones"] = len(convs)
     c["ultima_actividad"] = max(marcas) if marcas else None
 
-    by_phone: dict[str, list[int]] = {}
-    for cv in convs:
-        sender = (cv.get("meta") or {}).get("sender") or {}
-        phone = (sender.get("phone_number") or "").replace("+", "").strip()
-        if phone:
-            by_phone.setdefault(phone, []).append(cv["id"])
+    # La llave es el lead_id del bot: telefono, o source_id si WhatsApp no manda telefono.
+    by_phone = conversaciones_por_lead(convs)
 
     # Pase 1: traer todos los mensajes y detectar al bot (sender saliente dominante).
     msgs_by_phone: dict[str, list[dict]] = {}
@@ -691,12 +740,20 @@ async def run(args: argparse.Namespace) -> None:
         await conn.close()
 
 
-async def actualizar_transcripts_pbf() -> dict:
-    """Pasada corta para la feria PBF 2026: solo la conversacion con hora de sus leads.
+# Ventana de la pasada corta: leads con alguna conversacion movida en estas horas.
+VENTANA_RECIENTES_HORAS = float(os.getenv("TRANSCRIPTS_VENTANA_HORAS", "48"))
 
-    John revisa el dashboard a las 12:00 y a las 18:00, y la pasada completa corre una vez al
-    dia. Esta trae de Chatwoot solo las conversaciones de los leads con `origen` (los que
-    marco el bot de la feria) y no llama a Claude: no extrae nada, solo copia el texto.
+
+async def actualizar_transcripts_recientes() -> dict:
+    """Pasada corta: la conversacion con hora de los leads que escribieron hace poco.
+
+    La pasada completa corre una vez al dia (07:00), y quien revisa los leads del dia (las
+    campañas de Meta, la prueba de cada boton) no puede esperar a mañana para leerlos. Esta
+    trae de Chatwoot solo las conversaciones movidas en las ultimas VENTANA_RECIENTES_HORAS y
+    no llama a Claude: no extrae nada, solo copia el texto a transcript_ts.
+
+    Antes cubria solo a los leads de la feria PBF 2026 (`origen`), todos y siempre; los que
+    siguen escribiendo entran igual por la ventana.
     """
     conn = await asyncpg.connect(
         host=os.getenv("DB_HOST", "postgres"),
@@ -707,22 +764,14 @@ async def actualizar_transcripts_pbf() -> dict:
     )
     r = {"leads": 0, "actualizados": 0, "errores": 0}
     try:
-        pbf = {x["lead_id"] for x in await conn.fetch(
-            "SELECT lead_id FROM leads_dataset WHERE origen IS NOT NULL")}
-        r["leads"] = len(pbf)
-        if not pbf or not CHATWOOT_TOKEN:
+        if not CHATWOOT_TOKEN:
             return r
         env_bot = os.getenv("CHATWOOT_BOT_AGENT_ID")
         bot_id = int(env_bot) if env_bot else _bot_id_detectado
         # Un lead puede tener varias conversaciones: se juntan, igual que en la pasada completa.
-        por_telefono: dict[str, list[int]] = {}
-        for cv in cw_list_conversations():
-            if cv.get("inbox_id") != CHATWOOT_INBOX:
-                continue
-            sender = (cv.get("meta") or {}).get("sender") or {}
-            phone = (sender.get("phone_number") or "").replace("+", "").strip()
-            if phone in pbf:
-                por_telefono.setdefault(phone, []).append(cv["id"])
+        por_telefono = conversaciones_por_lead(
+            cw_list_conversations(), desde=time.time() - VENTANA_RECIENTES_HORAS * 3600)
+        r["leads"] = len(por_telefono)
         for phone, conv_ids in por_telefono.items():
             try:
                 msgs = [m for cid in conv_ids for m in cw_messages(cid)]
@@ -733,7 +782,7 @@ async def actualizar_transcripts_pbf() -> dict:
                 if await guardar_transcript_ts(conn, phone, transcript_con_hora(msgs, bot_id)):
                     r["actualizados"] += 1
             except Exception as e:  # noqa: BLE001 — una conversacion no tumba las demas
-                print(f"[pbf-transcripts] {phone}: {e}", flush=True)
+                print(f"[transcripts-recientes] {phone}: {e}", flush=True)
                 r["errores"] += 1
         return r
     finally:

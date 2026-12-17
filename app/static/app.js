@@ -1284,7 +1284,7 @@ function skeletonRows(n) {
 function probCell(l) {
   const prob = (l.conversion_prob != null) ? Math.round(l.conversion_prob * 100) : null;
   if (prob != null) return scoreRing(prob, 32);
-  if (l.has_transcript) {
+  if (l.puntuable) {
     return `<button type="button" class="btn btn-secondary btn-sm" onclick="event.stopPropagation();scoreLead('${esc(l.lead_id)}', this)">Calcular</button>`;
   }
   return `<span class="cell-muted" title="Sin conversación suficiente para puntuar">—</span>`;
@@ -1629,7 +1629,7 @@ async function loadDetail(leadId) {
       </div>
       <div class="detail-score">${prob != null
         ? scoreRing(prob, 64) + '<span class="hint">score de conversión</span>'
-        : (l.transcript
+        : (l.puntuable
           ? `<button type="button" class="btn btn-secondary btn-sm" onclick="scoreDetail('${id}', this)">Calcular score</button>`
           : '<span class="hint">Sin conversación suficiente para puntuar</span>')}</div>
       <div class="detail-actions">
