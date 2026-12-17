@@ -790,7 +790,16 @@ async def lifespan(app: FastAPI):
         ALTER TABLE leads_dataset
           ADD COLUMN IF NOT EXISTS fuente_anuncio    text,
           ADD COLUMN IF NOT EXISTS tipo_probable     text,
-          ADD COLUMN IF NOT EXISTS fuente_anuncio_at timestamptz
+          ADD COLUMN IF NOT EXISTS fuente_anuncio_at timestamptz,
+          -- Guion de la campaña de dueños (§3 y §5 del MD): lo que el lead contesto.
+          ADD COLUMN IF NOT EXISTS tipo_confirmado   text,
+          ADD COLUMN IF NOT EXISTS quien_lleva       text,
+          ADD COLUMN IF NOT EXISTS comprobantes_mes  integer,
+          ADD COLUMN IF NOT EXISTS meses_atrasado    text,
+          ADD COLUMN IF NOT EXISTS facturacion_anual text,
+          ADD COLUMN IF NOT EXISTS dolor             text,
+          ADD COLUMN IF NOT EXISTS ruteo             text,
+          ADD COLUMN IF NOT EXISTS camp_paso         text
         """
     )
 
@@ -1146,6 +1155,20 @@ def _seguimiento(valor: Optional[str], conditions: list[str], args: list) -> Non
     conditions.append(plantilla.format(hoy=f"${len(args)}"))
 
 
+def _contar_tipos(filas) -> dict:
+    """{'total': {'empresa': 4, 'contador': 2, ...}, 'V1_VISIBILIDAD': {...}, ...}
+
+    El total y el desglose por anuncio: la meta de la campaña es que el 40 % diga "mi empresa",
+    y eso se mira anuncio por anuncio (§5 del MD de la campaña).
+    """
+    out: dict[str, dict[str, int]] = {"total": {}}
+    for r in filas:
+        tipo, fuente = r["tipo_confirmado"], r["fuente_anuncio"] or "sin_fuente"
+        out["total"][tipo] = out["total"].get(tipo, 0) + r["n"]
+        out.setdefault(fuente, {})[tipo] = r["n"]
+    return out
+
+
 @app.get("/api/stats")
 async def stats(
     desde: Optional[str] = Query(None),
@@ -1214,6 +1237,15 @@ async def stats(
         f"SELECT fuente_anuncio, COUNT(*) AS n FROM leads_dataset {where} "
         "AND fuente_anuncio IS NOT NULL GROUP BY fuente_anuncio", *args
     )
+    # La medida clave de la campaña (§5): cuantos dicen "mi empresa", por anuncio.
+    tipos = await pool.fetch(
+        f"SELECT fuente_anuncio, tipo_confirmado, COUNT(*) AS n FROM leads_dataset {where} "
+        "AND tipo_confirmado IS NOT NULL GROUP BY fuente_anuncio, tipo_confirmado", *args
+    )
+    ruteos = await pool.fetch(
+        f"SELECT ruteo, COUNT(*) AS n FROM leads_dataset {where} "
+        "AND ruteo IS NOT NULL GROUP BY ruteo", *args
+    )
     # Sin el filtro de fecha: alimenta el selector de años del dashboard, que debe
     # ofrecer todo el historico aunque el rango activo sea de un solo mes.
     primer = await pool.fetchval(
@@ -1232,6 +1264,8 @@ async def stats(
         "por_plan_estado": {r["plan_estado"]: r["n"] for r in planes},
         "por_outcome": {r["outcome"]: r["n"] for r in outcomes},
         "por_fuente_anuncio": {r["fuente_anuncio"]: r["n"] for r in fuentes},
+        "por_tipo_confirmado": _contar_tipos(tipos),
+        "por_ruteo": {r["ruteo"]: r["n"] for r in ruteos},
         "primer_lead": primer.isoformat() if primer else None,
         # Tampoco lleva el filtro de fecha: la frescura es del sistema entero, no del rango
         # que se este mirando. Acotar agosto no puede hacer que unos datos viejos parezcan
