@@ -60,6 +60,9 @@ for (const item of $input.all()) {
       interest:         texto(d.interest),
       siguiente_accion: texto(d.siguiente_accion),
       urgente,
+      // Pidio que no le escriban o dijo que no le interesa: el seguimiento automatico no le escribe
+      // mas (opt_out; el upsert nunca lo vuelve a false).
+      noContactar:      d.no_contactar === true || d.no_contactar === 'true',
       phone:            identity.phoneNumber,
       wa_display_name:  identity.waDisplayName,
       utmSource:        identity.utmSource || 'organic',

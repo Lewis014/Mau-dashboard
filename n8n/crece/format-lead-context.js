@@ -6,6 +6,8 @@
 // Nombres de los servicios y de los avisos (app/perfiles/crece.py).
 const SERVICIOS = {};
 const MOTIVOS = {};
+// Los textos del seguimiento automatico (SEGUIMIENTO_MENSAJES), en el orden en que se mandan.
+const SEGUIMIENTO = [];
 
 const lead = $('Leads Dataset — Read Current').first().json || {};
 const messageText = $('Debounce Message').first().json.messageText;
@@ -17,6 +19,14 @@ const servicios = Array.isArray(lead.modulos_interes) && lead.modulos_interes.le
 // Un aviso al equipo de los ultimos 2 dias: el agente no lo repite ni lo vuelve a prometer.
 const avisoReciente = lead.prioridad === 'urgente' && lead.prioridad_at
   && (Date.now() - new Date(lead.prioridad_at).getTime()) < 2 * 24 * 3600e3;
+// Lo ultimo que le llego antes de este mensaje fue un seguimiento automatico (flujo «Seguimiento»).
+// Ese mensaje sale por Chatwoot y no queda en la memoria del agente: sin esto, el «sí» del cliente
+// se leeria como respuesta a la ultima pregunta del agente. La fila es la de antes de este turno,
+// asi que ultimo_mensaje_lead_at es el mensaje anterior del cliente.
+const pasoSeguimiento = Number(lead.followup_step) || 0;
+const seguimientoUltimo = pasoSeguimiento > 0 && lead.followup_sent_at
+  && (!lead.ultimo_mensaje_lead_at || new Date(lead.followup_sent_at) > new Date(lead.ultimo_mensaje_lead_at))
+  ? (SEGUIMIENTO[pasoSeguimiento - 1] || null) : null;
 
 const fields = [
   ['Nombre',                     val(lead.contact_name)],
@@ -33,6 +43,7 @@ const fields = [
   ['Atraso',                     val(lead.meses_atrasado)],
   ['Servicios de interés',       servicios],
   ['Ya se avisó al equipo',      avisoReciente ? (MOTIVOS[lead.prioridad_motivo] || val(lead.prioridad_motivo)) : null],
+  ['Último mensaje que le enviamos (seguimiento automático)', seguimientoUltimo ? `«${seguimientoUltimo}»` : null],
 ].filter(([, v]) => v !== null);
 
 let context = '';

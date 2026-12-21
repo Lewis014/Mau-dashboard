@@ -22,9 +22,10 @@ El perfil de Crece usa ejemplos (marcados `EJEMPLO`) donde falta la información
 | Motivos urgentes (`MOTIVOS_URGENTES`) | pide_persona, pide_reunion, lead_prioritario | Qué hace urgente a un lead. Los escribe el flujo n8n en `prioridad_motivo`. |
 | Alertas del equipo | 2 horas para «sin atender», de 8:00 a 20:00 de lunes a sábado | Su plazo de atención, su horario y quién reparte (recibe los leads sin responsable) |
 | Agenda | `CRECE_AGENDA_URL` | El enlace |
+| Seguimiento automático (`SEGUIMIENTO_*`) | 2 textos de ejemplo, tras 3 horas sin respuesta, de 8:00 a 21:00 todos los días | Sus textos, cuánto esperar y en qué horario |
 | Prompt y base de conocimiento del agente | `n8n/crece/system-prompt.md` y `n8n/crece/kb/` | Cómo se presenta, sus servicios, requisitos y preguntas frecuentes |
 
-Las pruebas `tests/test_perfil_crece.py` comprueban el perfil, y `tests/test_flujo_crece.py` el flujo n8n. Tienen que seguir pasando después de cada cambio:
+Las pruebas `tests/test_perfil_crece.py` comprueban el perfil, y `tests/test_flujo_crece.py` y `tests/test_seguimiento_crece.py` los flujos n8n. Tienen que seguir pasando después de cada cambio:
 
 ```
 python -m pytest tests
@@ -121,6 +122,7 @@ Para no pisar a MAU, el flujo de Crece usa lo suyo:
 | Pieza | MAU | Crece |
 |---|---|---|
 | Flujo en n8n | `AI Sales Agent V4`, id `5F4fSXsXg9mCTH55` | `AI Sales Agent — Crece Group`, otro id; se importa apagado |
+| Seguimiento automático | `Re-engagement Follow-up`, id `Uzco0C1N0v44mctx` | `Seguimiento por WhatsApp — Crece Group`, otro id; se importa apagado |
 | Webhook de Chatwoot | `/webhook/chatwoot-aisales-events_v3` | `/webhook/crece-chatwoot-events` |
 | Cuenta y bandeja de Chatwoot | Cuenta 1, bandeja 1 | Las de Crece. El flujo descarta cualquier otra |
 | Memoria del agente | `sales-bot-<tel>` en la base `n8n` | `crece-bot-<tel>` en la base `crece` |
@@ -131,7 +133,22 @@ Para no pisar a MAU, el flujo de Crece usa lo suyo:
 | Credenciales de Postgres, Chatwoot, Anthropic y OpenAI | Las de MAU | Propias. El script rechaza las de MAU |
 | Redis, Qdrant y MinIO | | Compartidas: mismo servidor, otras claves |
 
-El agente usa el mismo modelo que el de MAU (Claude Haiku 4.5). Guarda en `leads_dataset` solo lo que sabe en el turno: contacto, tipo de cliente (en `segmento`, con los mismos valores que el extractor del dashboard), si quedó calificado, el anuncio de origen (UTM), el siguiente paso cuando manda la agenda y el motivo urgente (`prioridad_motivo`). La calificación fina la llena el dashboard al leer la conversación. El aviso urgente sale una vez por motivo: repetirlo en otro turno no manda otro correo.
+El agente usa el mismo modelo que el de MAU (Claude Haiku 4.5). Guarda en `leads_dataset` solo lo que sabe en el turno: contacto, tipo de cliente (en `segmento`, con los mismos valores que el extractor del dashboard), si quedó calificado, el anuncio de origen (UTM), el siguiente paso cuando manda la agenda, el motivo urgente (`prioridad_motivo`), la hora del mensaje (`ultimo_mensaje_lead_at`) y si el cliente pidió que no le escriban (`opt_out`). La calificación fina la llena el dashboard al leer la conversación. El aviso urgente sale una vez por motivo: repetirlo en otro turno no manda otro correo.
+
+### El seguimiento automático
+
+Un segundo flujo, `Seguimiento por WhatsApp — Crece Group`, le escribe al lead que dejó de responder mientras la ventana de 24 horas de WhatsApp sigue abierta. Lo arma el mismo script, a partir del «Re-engagement Follow-up» de MAU (`contatech-aegis/Re-engagement Follow-up.json`), que también lee sin modificar. Los textos, la espera y el horario están en `app/perfiles/crece.py` (`SEGUIMIENTO_MENSAJES`, `SEGUIMIENTO_ESPERA_HORAS` y `SEGUIMIENTO_HORARIO`).
+
+Corre cada 20 minutos dentro del horario:
+
+- **A quién.** A los leads que llevan `SEGUIMIENTO_ESPERA_HORAS` sin escribir, contadas desde su último mensaje o desde el seguimiento anterior, y cuyo último mensaje tiene menos de 22 horas. Esa hora la anota el agente en cada turno.
+- **Qué.** El siguiente texto de la lista, uno por vez. Un lead recibe como mucho los textos de la lista, aunque responda y se vuelva a enfriar.
+- **A quién no.** Al lead calificado o de prueba, al que pidió una persona o una reunión o es prioritario (`prioridad_motivo`), y al que pidió que no le escriban o dijo que no le interesa. El agente marca esto último con `no_contactar`, y el dashboard lo muestra como «No escribir». Tampoco al lead que ya tiene rastro del equipo (la misma regla de «Lead sin atender»), ni al que tiene una persona asignada en Chatwoot.
+- **Sin interrumpir.** Si alguien escribió en la conversación en las últimas `SEGUIMIENTO_ESPERA_HORAS`, por ejemplo un vendedor desde Chatwoot sin asignársela, espera.
+- **Una sola vez.** Marca el paso antes de mandar el mensaje: si dos corridas se cruzan o Chatwoot falla, el cliente no recibe el mismo texto dos veces. A cambio, un envío que falla no se reintenta.
+- **Ventana cerrada.** Si Meta rechaza un envío porque la ventana ya cerró (error 131047), el lead sale de la cola hasta que vuelva a escribir.
+
+Los textos no llevan el enlace de la agenda: si el cliente dice que sí, el agente se lo manda, y así queda el siguiente paso «Confirmar la reunión». El seguimiento no queda en la memoria del agente, así que el agente lo recibe en el contexto del lead cuando el cliente responde.
 
 ### Armar e importar
 
@@ -147,15 +164,18 @@ El agente usa el mismo modelo que el de MAU (Claude Haiku 4.5). Guarda en `leads
        --cred-anthropic <id> --cred-openai <id> [--cuenta 2] [--agenda <enlace>]
    ```
 
-   Escribe `n8n/crece/salida/AI Sales Agent Crece.json` y la base de conocimiento en `n8n/crece/salida/kb/`. La carpeta `salida/` no se versiona. Sin argumentos arma un borrador marcado `(BORRADOR)`: sirve para revisarlo, pero sin la bandeja el flujo corta cada mensaje con un error.
+   Escribe los dos flujos, `n8n/crece/salida/AI Sales Agent Crece.json` y `n8n/crece/salida/Seguimiento Crece.json`, y la base de conocimiento en `n8n/crece/salida/kb/`. La carpeta `salida/` no se versiona. Sin argumentos arma borradores marcados `(BORRADOR)`: sirven para revisarlos, pero sin la bandeja los dos flujos cortan con un error.
 3. **Base de conocimiento.** Subir los archivos de `salida/kb/` a MinIO, bucket `knowledge-base`, carpeta `crece/`.
-4. **Importar.** En n8n, crear un flujo nuevo e importar el JSON con «Import from File». Nunca importarlo sobre el V4. El flujo entra apagado y con el nombre `AI Sales Agent — Crece Group`.
+4. **Importar.** En n8n, crear un flujo nuevo por cada JSON e importarlo con «Import from File». Nunca importarlos sobre los de MAU. Entran apagados, con los nombres `AI Sales Agent — Crece Group` y `Seguimiento por WhatsApp — Crece Group`.
 5. **Webhook de Chatwoot.** En la cuenta de Crece, en Settings → Integrations → Webhooks, agregar la URL de n8n con la ruta `/webhook/crece-chatwoot-events` y el evento «Message created». El webhook de MAU queda en la cuenta 1, como está.
-6. **Encender y cargar la base de conocimiento.** El dashboard de Crece tiene que haber arrancado al menos una vez antes: es el que crea la tabla `leads_dataset` en la base `crece`. Sin ella, el guardado del lead falla y la ejecución queda en error, aunque el cliente igual recibe la respuesta. Encender el flujo y llamar una vez a `/webhook/crece-minio-doc-injector` (GET). La primera carga crea la colección. Después se recarga sola cada medianoche.
+6. **Encender y cargar la base de conocimiento.** El dashboard de Crece, en esta versión, tiene que haber arrancado al menos una vez antes: es el que crea la tabla `leads_dataset` en la base `crece` y sus columnas, también las del seguimiento. Sin ellas, el guardado del lead falla y la ejecución queda en error, aunque el cliente igual recibe la respuesta. Encender el flujo del agente y llamar una vez a `/webhook/crece-minio-doc-injector` (GET). La primera carga crea la colección. Después se recarga sola cada medianoche.
 7. **Probar** con un número de prueba (`TEST_LEADS` en `.env.crece`) antes de prender los anuncios.
+8. **Encender el seguimiento** después de probar el agente. A los números de `TEST_LEADS` no les escribe: para probarlo hace falta un número del equipo que no esté en esa lista.
 
-Publicar o encender un flujo en esta instalación pide reiniciar n8n (`docker restart n8n`). Eso corta el bot de MAU mientras n8n vuelve a levantar, así que se hace en una hora de poco tráfico.
+Publicar o encender un flujo en esta instalación pide reiniciar n8n (`docker restart n8n`). Eso corta el bot de MAU mientras n8n vuelve a levantar, así que se hace en una hora de poco tráfico, con los dos flujos de Crece en el mismo reinicio.
 
 ### Cuando cambia el V4
 
 El flujo de Crece hereda los arreglos del V4 al volver a armarlo. Si el script se detiene porque el V4 tiene un nodo nuevo, hay que decidir si va a Crece (`SE_QUEDAN`) o no (`SE_VAN`) en `n8n/crece/build_flujo.py`, volver a armar y volver a importar.
+
+Con el seguimiento pasa lo mismo: si el «Re-engagement Follow-up» de MAU cambia de nodos o de conexiones, el script se detiene y hay que revisar `construir_seguimiento` en el mismo archivo.

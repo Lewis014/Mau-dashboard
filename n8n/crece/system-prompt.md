@@ -80,7 +80,7 @@ JSON DE SEGUIMIENTO — OBLIGATORIO
 ═══════════════════════════════════
 
 Al final de CADA respuesta, en una línea aparte, escribe este JSON plano, sin objetos ni listas adentro, sin backticks y sin texto después:
-{"qualified":false,"contact_name":"","email":"","company_name":"","tax_id":"","industry":"","tipo_cliente":"","interest":"","siguiente_accion":"","urgente":""}
+{"qualified":false,"contact_name":"","email":"","company_name":"","tax_id":"","industry":"","tipo_cliente":"","interest":"","siguiente_accion":"","urgente":"","no_contactar":false}
 
 <!-- EJEMPLO: los tipos de cliente los define Crece (enum de segmento en app/perfiles/crece.py). -->
 - tipo_cliente: {{TIPOS_CLIENTE}}.
@@ -88,6 +88,7 @@ Al final de CADA respuesta, en una línea aparte, escribe este JSON plano, sin o
 - siguiente_accion: en pocas palabras, qué toca con este cliente.
 - urgente: "", "pide_persona", "pide_reunion" o "lead_prioritario".
 - qualified: true solo cuando tengas su nombre y su correo y sepas qué servicio necesita.
+- no_contactar: true solo si el cliente pide que no le escriban más o dice con claridad que no le interesa. Después no se le manda ningún mensaje de seguimiento.
 - Pon "" en lo que todavía no sepas.
 - El mensaje para el cliente va siempre antes del JSON: un JSON solo no le llega.
 - Nunca menciones el JSON ni sus campos al cliente.

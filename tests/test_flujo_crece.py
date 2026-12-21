@@ -129,8 +129,9 @@ def test_no_acepta_credenciales_ni_cuenta_de_mau(v4):
 def test_borrador_y_base_de_conocimiento(tmp_path):
     r = b.main(["--salida", str(tmp_path), "--agenda", ""])
     assert r["flujo"]["name"].endswith("(BORRADOR)")
+    assert r["seguimiento"]["name"].endswith("(BORRADOR)")
     assert len(r["pendientes"]) == 5
-    assert (tmp_path / b.ARCHIVO).is_file()
+    assert (tmp_path / b.ARCHIVO).is_file() and (tmp_path / b.ARCHIVO_SEGUIMIENTO).is_file()
     docs = sorted((tmp_path / "kb").iterdir())
     assert [d.name for d in docs] == ["preguntas-frecuentes.md", "servicios.md"]
     for d in docs:
@@ -158,11 +159,14 @@ def test_parametros_del_upsert(flujo):
     expr = ups["options"]["queryReplacement"]
     assert expr.startswith("={{") and expr.endswith("}}")
     js = f"process.stdout.write(JSON.stringify((function($json){{return {expr[3:-2]};}})" \
-         "({phone: '51911222333', qualified: true, urgente: 'pide_persona'})))"
+         "({phone: '51911222333', qualified: true, urgente: 'pide_persona', noContactar: true})))"
     valores = json.loads(subprocess.run([NODE, "-e", js], capture_output=True, text=True, check=True).stdout)
-    assert len(valores) == en_sql == 14
+    assert len(valores) == en_sql == 15
     assert valores[1] == b.PERFIL.SESSION_PREFIX + "51911222333"
-    assert valores[9] is True and valores[13] == "pide_persona"
+    assert valores[9] is True and valores[13] == "pide_persona" and valores[14] is True
+    # El seguimiento cuenta la ventana desde aqui, y opt_out nunca vuelve a false.
+    assert "ultimo_mensaje_lead_at = NOW()" in ups["query"]
+    assert "opt_out         = l.opt_out OR EXCLUDED.opt_out" in ups["query"]
 
 
 # ── El codigo de los nodos ───────────────────────────────────────────────────────────────
@@ -231,7 +235,15 @@ def test_parse_separa_la_respuesta_del_json(flujo, tmp_path):
     assert lead["hasReply"] is True and lead["qualified"] is True
     assert lead["contact_name"] == "Ana" and lead["urgente"] == "pide_persona"
     assert lead["utmSource"] == "meta" and lead["siguientePaso"] == ""
-    assert lead["segmento"] == "empresa"
+    assert lead["segmento"] == "empresa" and lead["noContactar"] is False
+
+
+@con_node
+def test_parse_marca_no_contactar(flujo, tmp_path):
+    lead, _ = _parse(flujo, tmp_path, 'Entendido, no te escribo más.\n{"no_contactar":true}')
+    assert lead["noContactar"] is True
+    lead, _ = _parse(flujo, tmp_path, 'Listo.\n{"no_contactar":"si"}')
+    assert lead["noContactar"] is False
 
 
 @con_node
@@ -268,6 +280,22 @@ def test_format_lead_context(flujo, tmp_path):
     assert texto.endswith("hola de nuevo")
     datos["nodos"]["Leads Dataset — Read Current"] = [{}]
     assert _correr(flujo[1], "Format Lead Context", datos, tmp_path)["salida"][0]["json"]["text"] == "hola de nuevo"
+
+
+@con_node
+def test_format_lead_context_cuenta_el_ultimo_seguimiento(flujo, tmp_path):
+    """El cliente responde a un seguimiento automatico: el agente sabe cual fue."""
+    primero = b.PERFIL.SEGUIMIENTO_MENSAJES[0]
+    fila = {"followup_step": 1, "ultimo_mensaje_lead_at": "2026-12-20T10:00:00Z",
+            "followup_sent_at": "2026-12-20T13:00:00Z"}
+    datos = {"nodos": {"Leads Dataset — Read Current": [fila],
+                       "Debounce Message": [{"messageText": "sí, dale"}]}}
+    texto = _correr(flujo[1], "Format Lead Context", datos, tmp_path)["salida"][0]["json"]["text"]
+    assert f"(seguimiento automático): «{primero}»" in texto
+    # Ya respondio despues de ese seguimiento: no es lo ultimo que le llego.
+    fila["ultimo_mensaje_lead_at"] = "2026-12-20T14:00:00Z"
+    texto = _correr(flujo[1], "Format Lead Context", datos, tmp_path)["salida"][0]["json"]["text"]
+    assert "seguimiento automático" not in texto
 
 
 @con_node

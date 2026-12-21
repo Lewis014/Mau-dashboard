@@ -254,8 +254,12 @@ COLUMNAS_LISTA = ("modulos_interes",)
 # Las que la tabla no trae. quien_lleva, meses_atrasado, facturacion_anual y comprobantes_mes
 # ya las agrega el arranque (columnas de la campaña de MAU) y se reusan. utm_source y utm_campaign
 # las escribe el flujo n8n de Crece (n8n/crece/build_flujo.py), de los datos del anuncio en Chatwoot.
+# Las cuatro ultimas son del seguimiento automatico (mismo script): el agente escribe
+# ultimo_mensaje_lead_at en cada turno; el seguimiento, las otras tres.
 COLUMNAS_PROPIAS = ("regimen text", "trabajadores integer", "ciudad text",
-                    "utm_source text default 'organic'", "utm_campaign text default ''")
+                    "utm_source text default 'organic'", "utm_campaign text default ''",
+                    "ultimo_mensaje_lead_at timestamptz", "followup_step integer not null default 0",
+                    "followup_sent_at timestamptz", "window_closed_at timestamptz")
 
 UPSERT_SQL = """
 INSERT INTO leads_dataset (
@@ -358,3 +362,23 @@ ALERTA_SEGUIMIENTO_VENCIDO = True
 # dentro de ALERTAS_HORARIO y ALERTAS_DIAS. Va al responsable; el que no tiene, a
 # ALERTAS_DUENO_DEFECTO. EJEMPLO: el plazo lo dice Crece; ALERTAS_SIN_ATENDER_HORAS manda.
 ALERTA_SIN_ATENDER_HORAS = 2
+
+
+# ── Seguimiento automatico por WhatsApp (flujo n8n «Seguimiento», n8n/crece/build_flujo.py) ──
+# Al lead que dejo de responder le escribe el bot, dentro de la ventana de 24 horas de WhatsApp.
+# Nada de esto lo lee el dashboard: el flujo se arma con estos valores y se vuelve a importar.
+
+# EJEMPLO: los textos los escribe Crece. Van uno por vez, en orden, y nunca mas de estos por
+# lead. Sin enlaces: si el cliente dice que si, el agente le manda la agenda, y asi queda el
+# siguiente paso «Confirmar la reunión». Sirven con agenda o sin ella.
+SEGUIMIENTO_MENSAJES = [
+    "¿Pudiste revisar lo que conversamos? Si te queda alguna duda sobre nuestros servicios, "
+    "escríbeme y lo vemos.",
+    "Si te sirve, coordinamos una reunión corta con un asesor de Crece para ver tu caso. ¿Te parece?",
+]
+# EJEMPLO: horas sin respuesta antes de cada mensaje, desde el ultimo mensaje del cliente o desde
+# el seguimiento anterior. Tambien se espera ese tiempo desde lo ultimo que se escribio en la
+# conversacion (un vendedor que le contesta desde Chatwoot sin asignarsela).
+SEGUIMIENTO_ESPERA_HORAS = 3
+# EJEMPLO: horario de envio, hora de Lima: desde las 8:00 hasta antes de las 21:00, todos los dias.
+SEGUIMIENTO_HORARIO = (8, 21)
