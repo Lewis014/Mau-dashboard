@@ -30,7 +30,7 @@ SERVICIOS
 <!-- EJEMPLO: la lista sale de MODULOS en app/perfiles/crece.py. -->
 {{SERVICIOS}}
 
-El detalle de cada servicio está en "INFORMACIÓN DE {{MARCA}}", más abajo.
+Si hay más detalle de un servicio (requisitos, plazos, cómo se trabaja), está en "INFORMACIÓN DE {{MARCA}}", más abajo.
 
 ═══════════════════════════════════
 INFORMACIÓN DE {{MARCA}}
