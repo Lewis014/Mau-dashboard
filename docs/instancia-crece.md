@@ -20,6 +20,7 @@ El perfil de Crece usa ejemplos (marcados `EJEMPLO`) donde falta la información
 | Servicios (`MODULOS`) | contabilidad, planilla, constitución, regularización, declaración anual | Los servicios de la campaña |
 | Calificación (`EXTRACT_TOOL`) | RUC, régimen, facturación, trabajadores, comprobantes, quién lleva la contabilidad, atraso, ciudad | Sus preguntas. Cada pregunta nueva va en `EXTRACT_TOOL`, `FEATURE_COLS`, `UPSERT_SQL`, `upsert_args` y, si es una columna nueva, en `COLUMNAS_PROPIAS` |
 | Motivos urgentes (`MOTIVOS_URGENTES`) | pide_persona, pide_reunion, lead_prioritario | Qué hace urgente a un lead. Los escribe el flujo n8n en `prioridad_motivo`. |
+| Alertas del equipo | 2 horas para «sin atender», de 8:00 a 20:00 de lunes a sábado | Su plazo de atención, su horario y quién reparte (recibe los leads sin responsable) |
 | Agenda | `CRECE_AGENDA_URL` | El enlace |
 | Prompt y base de conocimiento del agente | `n8n/crece/system-prompt.md` y `n8n/crece/kb/` | Cómo se presenta, sus servicios, requisitos y preguntas frecuentes |
 
@@ -90,6 +91,23 @@ Las dos instancias salen del mismo checkout. Después de un `git pull` se recons
 - Crece: con el del paso 4.
 
 Una instancia que no se reconstruye sigue con el código viejo.
+
+## Alertas del equipo
+
+Además de los urgentes y del aviso técnico, Crece tiene dos alertas por correo que MAU no usa. Las enciende `app/perfiles/crece.py` (`ALERTA_SEGUIMIENTO_VENCIDO` y `ALERTA_SIN_ATENDER_HORAS`), y salen en la campanita del dashboard junto con su regla.
+
+| Alerta | Cuándo salta | Cuándo se manda | A quién |
+|---|---|---|---|
+| Seguimiento vencido | La fecha del siguiente paso de un lead abierto ya pasó | En la pasada diaria (`SYNC_PLANES_HORA`), una vez por fecha | Al responsable del lead |
+| Lead sin atender | El lead lleva `ALERTAS_SIN_ATENDER_HORAS` sin una etapa, una nota ni un siguiente paso del equipo, contadas desde que llegó o desde que se asignó | Cada 5 minutos dentro de `ALERTAS_HORARIO` y `ALERTAS_DIAS`. Lo que vence fuera de horario sale al abrir el siguiente | Al responsable; si no tiene, a `ALERTAS_DUENO_DEFECTO` |
+
+Cómo se comportan:
+
+- **Rastro del equipo.** Cuenta una etapa, una nota o un siguiente paso escrito por una persona. No cuenta el siguiente paso del agente ni tener responsable. Lo que el vendedor conteste directo en Chatwoot no se ve desde el dashboard: para que no salte, el lead necesita al menos su etapa.
+- **Un aviso por hecho.** «Sin atender» avisa una vez por lead y por persona: una al dueño por defecto mientras no tiene responsable, y otra a quien lo reciba si tampoco lo atiende. «Seguimiento vencido» avisa una vez por fecha: si el vendedor la mueve y se le vuelve a pasar, avisa otra vez.
+- **Sin repetir el mismo lead.** El agente anota «Confirmar la reunión» con la fecha del día en que manda la agenda. Si nadie tocó el lead, eso ya es «sin atender» y no se avisa además como vencido.
+- **Solo los últimos 7 días.** Encender las alertas en una base con historia no manda todo lo atrasado de golpe.
+- **Leads sin responsable.** Sin `ALERTAS_DUENO_DEFECTO` no le llegan a nadie, y es el caso típico del lead sin atender. El dashboard dice cuántos quedan así, y el log de arranque (`[alertas] …`) dice a quién le falta correo.
 
 ## El flujo n8n de Crece
 

@@ -344,3 +344,17 @@ ASUNTO_URGENTE = {
 PLAZO_FUERA_DE_CAMPANA = ""
 PIE_URGENTE_CAMPANA = "Aviso automático del agente de WhatsApp de Crece Group. Llega en cuanto pasa."
 PIE_URGENTE_OTRO = PIE_URGENTE_CAMPANA
+
+
+# ── Alertas del equipo (app/alertas.py) ──────────────────────────────────────
+# El perfil MAU no las declara y alli quedan apagadas.
+
+# Seguimiento vencido: la fecha del siguiente paso de un lead abierto ya paso. Va en el correo
+# de la pasada diaria (SYNC_PLANES_HORA), a su responsable.
+ALERTA_SEGUIMIENTO_VENCIDO = True
+
+# Lead sin atender: tantas horas sin que el equipo deje una etapa, una nota o un siguiente paso
+# en el dashboard, contadas desde que llego o desde que se asigno. Se revisa cada 5 minutos
+# dentro de ALERTAS_HORARIO y ALERTAS_DIAS. Va al responsable; el que no tiene, a
+# ALERTAS_DUENO_DEFECTO. EJEMPLO: el plazo lo dice Crece; ALERTAS_SIN_ATENDER_HORAS manda.
+ALERTA_SIN_ATENDER_HORAS = 2

@@ -379,9 +379,10 @@ async def _tareas_frecuentes():
 
     Va aparte de la pasada diaria porque un urgente (pidio cita y hay que confirmarle la hora
     en 2 horas) no puede esperar a las 07:00 del dia siguiente. Las conversaciones se traen sin
-    Claude, asi que correr esto seguido no cuesta API.
+    Claude, asi que correr esto seguido no cuesta API. En el perfil que la enciende, tambien
+    el aviso de lead sin atender, que se mide en horas.
     """
-    from app.alertas import revisar_urgentes
+    from app.alertas import revisar_sin_atender, revisar_urgentes
     from app.backfill import actualizar_transcripts_recientes
 
     vuelta = 0
@@ -397,6 +398,18 @@ async def _tareas_frecuentes():
             raise
         except Exception as e:  # noqa: BLE001 — columna aun sin crear, SMTP caido...
             print(f"[urgentes] fallo: {e}", flush=True)
+
+        try:
+            async with db.get_pool().acquire() as conn:
+                s = await revisar_sin_atender(conn)
+            if s and (s["enviadas"] or s["fallos"]):
+                print(f"[sin-atender] enviadas={s['enviadas']} | ya avisadas antes={s['repetidas']} "
+                      f"| sin responsable (no se avisa)={s['sin_dueno']} | fallos={s['fallos']}",
+                      flush=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 — SMTP caido...
+            print(f"[sin-atender] fallo: {e}", flush=True)
 
         if vuelta % 6 == 0 and not _chatwoot_falta():
             try:
@@ -972,8 +985,11 @@ async def lifespan(app: FastAPI):
     else:
         print("[diario] desactivado (SYNC_PLANES_HORA=-1)", flush=True)
 
+    from app.alertas import SIN_ATENDER_HORAS
     tarea_frecuente = asyncio.create_task(_tareas_frecuentes())
-    print("[frecuente] cada 5 min: urgentes por correo; cada 30: sus conversaciones", flush=True)
+    print("[frecuente] cada 5 min: urgentes por correo"
+          + (" y leads sin atender" if SIN_ATENDER_HORAS else "")
+          + "; cada 30: sus conversaciones", flush=True)
 
     # Quien entra en el reparto, dicho en voz alta al arrancar: un nombre mal escrito aqui
     # deja a esa persona sin su parte del lote y no lo notaria nadie hasta contar los leads.

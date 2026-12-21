@@ -161,18 +161,19 @@
                entrada de leads se paro tres dias, el total se veia normal y nadie lo noto. -->
           <div id="frescura"></div>
           <div class="kpi-grid" id="kpi-grid"></div>
-          <!-- fn-plan_mau: el embudo y estas alertas salen del cruce con las cuentas de MAU;
-               una instancia sin ese cruce no tiene nada que poner aqui. -->
+          <!-- fn-plan_mau: el embudo sale del cruce con las cuentas de MAU; una instancia sin
+               ese cruce no tiene nada que poner aqui. Las alertas se esconden solas si el
+               perfil no trae ninguna regla (loadAlertaBox). -->
           <div class="section-head fn-plan_mau">
             <h3>Embudo comercial</h3>
             <span class="hint">según los planes de MAU Comunica</span>
           </div>
           <div class="card section-card fn-plan_mau" id="plan-grid"></div>
-          <div class="section-head fn-plan_mau">
+          <div class="section-head" id="alerta-head">
             <h3>Alertas automáticas</h3>
             <span class="hint">avisan solas, sin que nadie consulte</span>
           </div>
-          <div class="notice fn-plan_mau" id="alerta-box"></div>
+          <div class="notice" id="alerta-box"></div>
           <div class="section-head"><h3>Leads por etiqueta</h3></div>
           <div class="barlist-grid" id="outcome-grid"></div>
         </section>

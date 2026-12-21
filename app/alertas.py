@@ -22,6 +22,12 @@ CON CUANTA ANTELACION: ALERTAS_TRIAL_DIAS (3 por defecto) para las pruebas y ALE
 
 El canal es un webhook de n8n, que ya vive en el mismo stack y ya habla con WhatsApp: aqui
 solo se manda el JSON con el texto ya formateado.
+
+ALERTAS DEL EQUIPO (las enciende el perfil; MAU no las trae): «seguimiento vencido», cuando la
+fecha del siguiente paso de un lead abierto ya paso, y «lead sin atender», cuando un lead lleva
+ALERTAS_SIN_ATENDER_HORAS sin que el equipo deje rastro en el dashboard. La primera va en el
+correo de la pasada diaria; la segunda se mide en horas y sale cada 5 minutos dentro del horario
+del equipo (ALERTAS_HORARIO, ALERTAS_DIAS).
 """
 
 import asyncio
@@ -36,8 +42,8 @@ import asyncpg
 
 from app import correo
 from app.perfil import PERFIL, activa
-from app.main import (FUENTE_MUDA_HORAS, LOCAL_TZ, SYNC_PLANES_HORA, TAG_GROUPS,
-                      _tz_local, estado_fuente, hoy_local, parse_pares)
+from app.main import (FUENTE_MUDA_HORAS, LOCAL_TZ, OUTCOME_CERRADO, SYNC_PLANES_HORA,
+                      TAG_GROUPS, _tz_local, estado_fuente, hoy_local, parse_pares)
 
 ALERTAS_WEBHOOK_URL = os.getenv("ALERTAS_WEBHOOK_URL", "")
 ALERTAS_WEBHOOK_TOKEN = os.getenv("ALERTAS_WEBHOOK_TOKEN", "")
@@ -59,10 +65,86 @@ SUB = PERFIL.MARCA["sub"]
 
 RESPONSABLES = set(TAG_GROUPS["responsable"])
 
-TIPOS = {
-    "trial_por_vencer": "Prueba gratis por vencer",
-    "pago_estancado": "Pago sin aprobar",
-}
+# ── Alertas del equipo: seguimiento vencido y lead sin atender ──
+# Encenderlas o no lo decide el perfil, no una variable: es una decision del negocio. MAU no
+# las declara y quedan apagadas. El umbral de horas si se mueve por variable (0 la apaga).
+SEGUIMIENTO_VENCIDO = bool(getattr(PERFIL, "ALERTA_SEGUIMIENTO_VENCIDO", False))
+_SIN_ATENDER_PERFIL = int(getattr(PERFIL, "ALERTA_SIN_ATENDER_HORAS", 0) or 0)
+SIN_ATENDER_HORAS = (int(os.getenv("ALERTAS_SIN_ATENDER_HORAS") or _SIN_ATENDER_PERFIL)
+                     if _SIN_ATENDER_PERFIL else 0)
+# Las dos miran solo los ultimos dias. Encenderlas en una base con historia mandaria de golpe
+# todo lo atrasado, y un correo con cuarenta leads viejos no lo lee nadie.
+VENTANA_DIAS = 7
+
+DIAS_SEMANA = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+
+
+def _dia_semana(nombre: str) -> int:
+    """'lun', 'Miércoles', 'sab'... -> 0..6 (0 = lunes)."""
+    corto = nombre.strip().lower().translate(str.maketrans("áéí", "aei"))[:3]
+    return [d.translate(str.maketrans("áéí", "aei"))[:3] for d in DIAS_SEMANA].index(corto)
+
+
+def _leer_horario(horas: str, dias: str) -> tuple[int, int, frozenset[int]]:
+    """'8-20' y 'lun-sab' (o 'lun,mie,vie') -> (8, 20, {0..5}). ValueError si no se entiende."""
+    desde, hasta = (int(x) for x in horas.split("-"))
+    if not 0 <= desde < hasta <= 24:
+        raise ValueError(horas)
+    elegidos: set[int] = set()
+    for trozo in dias.split(","):
+        if "-" in trozo:
+            a, b = (_dia_semana(x) for x in trozo.split("-"))
+            if a > b:
+                raise ValueError(dias)
+            elegidos.update(range(a, b + 1))
+        else:
+            elegidos.add(_dia_semana(trozo))
+    return desde, hasta, frozenset(elegidos)
+
+
+# Horario del equipo para «sin atender». Un lead que se queda sin atender a las 23:00 se avisa
+# a la mañana siguiente, al abrir el horario, y no a las 2 de la madrugada.
+try:
+    HORA_DESDE, HORA_HASTA, DIAS_EQUIPO = _leer_horario(os.getenv("ALERTAS_HORARIO") or "8-20",
+                                                        os.getenv("ALERTAS_DIAS") or "lun-sab")
+    HORARIO_ERROR = ""
+except ValueError:
+    HORA_DESDE, HORA_HASTA, DIAS_EQUIPO = _leer_horario("8-20", "lun-sab")
+    HORARIO_ERROR = "ALERTAS_HORARIO o ALERTAS_DIAS no se entienden; se usa 8-20, lun-sab"
+
+
+def _texto_horario() -> str:
+    """'de 8:00 a 20:00, de lunes a sábado', para el log, el dashboard y el pie del correo."""
+    d = sorted(DIAS_EQUIPO)
+    if len(d) == 7:
+        dias = "todos los días"
+    elif d == list(range(d[0], d[-1] + 1)) and len(d) > 2:
+        dias = f"de {DIAS_SEMANA[d[0]]} a {DIAS_SEMANA[d[-1]]}"
+    else:
+        nombres = [DIAS_SEMANA[i] + ("s" if i >= 5 else "") for i in d]   # sábados, domingos
+        dias = "los " + (nombres[0] if len(nombres) == 1
+                         else ", ".join(nombres[:-1]) + " y " + nombres[-1])
+    return f"de {HORA_DESDE}:00 a {HORA_HASTA}:00, {dias}"
+
+
+def en_horario(ahora: Optional[datetime] = None) -> bool:
+    ahora = ahora or datetime.now(_tz_local())
+    return ahora.weekday() in DIAS_EQUIPO and HORA_DESDE <= ahora.hour < HORA_HASTA
+
+
+TIPOS = {}
+if activa("plan_mau"):
+    # Las dos leen el plan de la cuenta en MAU: sin ese cruce no hay nada que evaluar.
+    TIPOS["trial_por_vencer"] = "Prueba gratis por vencer"
+    TIPOS["pago_estancado"] = "Pago sin aprobar"
+if SEGUIMIENTO_VENCIDO:
+    TIPOS["seguimiento_vencido"] = "Seguimiento vencido"
+if SIN_ATENDER_HORAS:
+    TIPOS["lead_sin_atender"] = "Lead sin atender"
+
+# Las del correo de la pasada diaria. «Sin atender» no: se mide en horas, y a la hora de la
+# pasada (07:00) llegaria con casi un dia de retraso. Sale aparte (revisar_sin_atender).
+DIARIAS = tuple(t for t in TIPOS if t != "lead_sin_atender")
 
 # Avisos de sistema: no son de ningun lead ni de ningun vendedor. Van a quien pueda ARREGLARLOS,
 # que no es el equipo comercial — Ali no puede renovar un token de Meta ni levantar n8n, y
@@ -105,8 +187,16 @@ def estado_config() -> str:
         return ("desactivadas: no hay canal (falta ALERTAS_CORREOS + MAIL_* , "
                 f"o ALERTAS_WEBHOOK_URL). Las reglas se evalúan pero nadie recibe nada. | {tecnico}")
     dueno = ALERTAS_DUENO_DEFECTO or "(ninguno: los leads sin responsable no generan alerta)"
-    return (f"{' + '.join(canales)} | trial: {ALERTAS_TRIAL_DIAS} días antes | "
-            f"pago: {ALERTAS_PAGO_DIAS} días sin aprobar | dueño por defecto: {dueno} | {tecnico}")
+    reglas = []
+    if activa("plan_mau"):
+        reglas += [f"trial: {ALERTAS_TRIAL_DIAS} días antes", f"pago: {ALERTAS_PAGO_DIAS} días sin aprobar"]
+    if SEGUIMIENTO_VENCIDO:
+        reglas.append(f"seguimiento vencido: a las {SYNC_PLANES_HORA:02d}:00"
+                      if SYNC_PLANES_HORA >= 0 else "seguimiento vencido: APAGADO (SYNC_PLANES_HORA=-1)")
+    if SIN_ATENDER_HORAS:
+        reglas.append(f"sin atender: {SIN_ATENDER_HORAS} h, {_texto_horario()}"
+                      + (f" ({HORARIO_ERROR})" if HORARIO_ERROR else ""))
+    return " | ".join([" + ".join(canales), *reglas, f"dueño por defecto: {dueno}", tecnico])
 
 
 def _responsable(tags: Optional[list[str]]) -> Optional[str]:
@@ -151,18 +241,128 @@ SELECT lead_id, contact_name, wa_display_name, company_name, outcome_tags,
 """
 
 
-async def evaluar(conn: asyncpg.Connection) -> dict:
+def _atendido(p: int) -> str:
+    """Condicion SQL «el equipo ya dejo rastro en este lead»; $p son las etiquetas de etapa.
+
+    Solo rastros de una persona: una etapa (contactado, perdido...), una nota, o un siguiente
+    paso escrito por alguien que no es el bot. No vale updated_at, que el bot mueve en cada
+    turno, ni el siguiente paso del bot. Tener responsable tampoco: es estar asignado, no
+    atendido. Lo que el vendedor conteste directo en Chatwoot no se ve desde aqui: para que el
+    aviso no salte, el lead tiene que tener al menos su etapa en el dashboard.
+    """
+    return (f"(l.outcome_tags && ${p}::text[]"
+            " OR COALESCE(l.siguiente_paso_autor, 'bot') <> 'bot'"
+            " OR EXISTS (SELECT 1 FROM lead_notas n WHERE n.lead_id = l.lead_id))")
+
+
+# El siguiente paso de un lead abierto paso su fecha. La clave del antiduplicado es esa fecha:
+# no se repite cada mañana, pero si el vendedor la mueve y se le vuelve a pasar, avisa otra vez.
+# Si «sin atender» esta encendida, aqui solo entran leads que alguien ya toco: el bot fecha su
+# «Confirmar la reunión» el mismo dia, y el lead que nadie toco ya tiene su propio aviso.
+SQL_SEGUIMIENTO = """
+SELECT l.lead_id, l.contact_name, l.wa_display_name, l.company_name, l.outcome_tags,
+       NULL::text AS plan_nombre, l.siguiente_paso, l.siguiente_paso_autor,
+       'seguimiento_vencido'                 AS tipo,
+       l.siguiente_paso_fecha                AS fecha,
+       $1::date - l.siguiente_paso_fecha     AS dias
+  FROM leads_dataset l
+ WHERE l.is_test = false
+   AND l.siguiente_paso_fecha < $1::date
+   AND l.siguiente_paso_fecha >= $1::date - $2::int
+   AND NOT (l.outcome_tags && $3::text[])
+"""
+
+# Desde cuando le toca a alguien: la llegada del lead o, si despues se asigno, la asignacion
+# (por el reparto o a mano, que mueve outcome_date). Asignar un lead de hace tres dias no
+# hace que el vendedor lleve tres dias sin atenderlo.
+SQL_SIN_ATENDER = f"""
+SELECT l.lead_id, l.contact_name, l.wa_display_name, l.company_name, l.outcome_tags,
+       NULL::text AS plan_nombre, l.siguiente_paso, l.siguiente_paso_autor,
+       'lead_sin_atender' AS tipo,
+       d.desde,
+       FLOOR(EXTRACT(EPOCH FROM NOW() - d.desde) / 3600)::int AS horas
+  FROM leads_dataset l
+ CROSS JOIN LATERAL (
+       SELECT GREATEST(l.captured_at, l.outcome_date,
+                       (SELECT MAX(a.asignado_at) FROM reparto_asignaciones a
+                         WHERE a.lead_id = l.lead_id)) AS desde) d
+ WHERE l.is_test = false
+   AND d.desde <= NOW() - make_interval(hours => $1::int)
+   AND d.desde >  NOW() - make_interval(days => $2::int)
+   AND NOT {_atendido(3)}
+"""
+
+# Las que se listan de la mas atrasada a la menos. Las de MAU siguen como estaban.
+MAS_VIEJA_PRIMERO = {"seguimiento_vencido", "lead_sin_atender"}
+
+
+async def _filas(conn: asyncpg.Connection, tipo: str, hoy) -> list:
+    if tipo == "trial_por_vencer":
+        return list(await conn.fetch(SQL_TRIAL, LOCAL_TZ, hoy, ALERTAS_TRIAL_DIAS))
+    if tipo == "pago_estancado":
+        return list(await conn.fetch(SQL_PAGO, LOCAL_TZ, hoy, ALERTAS_PAGO_DIAS))
+    if tipo == "seguimiento_vencido":
+        if SIN_ATENDER_HORAS:
+            return list(await conn.fetch(SQL_SEGUIMIENTO + f"   AND {_atendido(4)}\n", hoy,
+                                         VENTANA_DIAS, list(OUTCOME_CERRADO), TAG_GROUPS["estado"]))
+        return list(await conn.fetch(SQL_SEGUIMIENTO, hoy, VENTANA_DIAS, list(OUTCOME_CERRADO)))
+    return list(await conn.fetch(SQL_SIN_ATENDER, SIN_ATENDER_HORAS, VENTANA_DIAS,
+                                 TAG_GROUPS["estado"]))
+
+
+def _alerta(r: asyncpg.Record, dueno: str) -> dict:
+    a = {
+        "tipo": r["tipo"],
+        "lead_id": r["lead_id"],
+        "telefono": f"+{r['lead_id']}",
+        "nombre": _nombre(r),
+        "empresa": r["company_name"],
+        "responsable": dueno,
+        "plan": r["plan_nombre"],
+        "dias": int(r["horas"] // 24) if r["tipo"] == "lead_sin_atender" else int(r["dias"]),
+        # Vencimiento del trial, dia en que entro el pago en verificacion, fecha del siguiente
+        # paso, o dia desde el que el lead espera.
+        "fecha": (r["desde"].astimezone(_tz_local()).date() if r["tipo"] == "lead_sin_atender"
+                  else r["fecha"]).isoformat(),
+        "siguiente_paso": r["siguiente_paso"],
+        "url": f"{DASHBOARD_URL}/#detail/{r['lead_id']}" if DASHBOARD_URL else None,
+    }
+    if r["tipo"] in MAS_VIEJA_PRIMERO:   # las dos del equipo
+        a["autor"] = r["siguiente_paso_autor"]
+    if r["tipo"] == "lead_sin_atender":
+        asignado = next((t for t in (r["outcome_tags"] or []) if t in RESPONSABLES), None)
+        a.update({
+            "horas": int(r["horas"]),
+            "desde": r["desde"].isoformat(),
+            "sin_responsable": asignado is None,
+            # Un aviso por lead y por persona: el que nadie tomo va una vez al dueño por
+            # defecto, y si despues se asigna y tampoco se atiende, una vez a quien lo tiene.
+            "clave": asignado or "sin-responsable",
+        })
+    return a
+
+
+def _umbrales(tipos) -> dict:
+    u = {}
+    if "trial_por_vencer" in tipos or "pago_estancado" in tipos:
+        u.update({"trial_dias": ALERTAS_TRIAL_DIAS, "pago_dias": ALERTAS_PAGO_DIAS})
+    if "lead_sin_atender" in tipos:
+        u.update({"sin_atender_horas": SIN_ATENDER_HORAS, "horario": _texto_horario()})
+    return u
+
+
+async def evaluar(conn: asyncpg.Connection, tipos: Optional[tuple] = None) -> dict:
     """Evalua las reglas y devuelve las alertas que corresponderian HOY.
 
     No escribe ni envia nada: es lo que alimenta el boton «Ver alertas de hoy» y tambien el
-    primer paso del envio real.
+    primer paso del envio real. `tipos` acota las reglas (la pasada diaria no evalua «sin
+    atender»); sin el, todas las de este perfil.
     """
+    tipos = [t for t in (TIPOS if tipos is None else tipos) if t in TIPOS]
     hoy = hoy_local()
     filas = []
-    # Las dos reglas leen el plan de la cuenta en MAU: sin ese cruce no hay nada que evaluar.
-    if activa("plan_mau"):
-        filas += list(await conn.fetch(SQL_TRIAL, LOCAL_TZ, hoy, ALERTAS_TRIAL_DIAS))
-        filas += list(await conn.fetch(SQL_PAGO, LOCAL_TZ, hoy, ALERTAS_PAGO_DIAS))
+    for tipo in tipos:
+        filas += await _filas(conn, tipo, hoy)
 
     alertas, sin_dueno = [], 0
     for r in filas:
@@ -170,26 +370,16 @@ async def evaluar(conn: asyncpg.Connection) -> dict:
         if not dueno:
             sin_dueno += 1
             continue
-        alertas.append({
-            "tipo": r["tipo"],
-            "lead_id": r["lead_id"],
-            "telefono": f"+{r['lead_id']}",
-            "nombre": _nombre(r),
-            "empresa": r["company_name"],
-            "responsable": dueno,
-            "plan": r["plan_nombre"],
-            "dias": int(r["dias"]),
-            # Vencimiento del trial, o dia en que entro el pago en verificacion.
-            "fecha": r["fecha"].isoformat(),
-            "siguiente_paso": r["siguiente_paso"],
-            "url": f"{DASHBOARD_URL}/#detail/{r['lead_id']}" if DASHBOARD_URL else None,
-        })
+        alertas.append(_alerta(r, dueno))
 
-    alertas.sort(key=lambda a: (a["responsable"], a["tipo"], a["dias"]))
-    por_tipo = {t: sum(1 for a in alertas if a["tipo"] == t) for t in TIPOS}
+    alertas.sort(key=lambda a: (a["responsable"], a["tipo"],
+                                -a.get("horas", a["dias"]) if a["tipo"] in MAS_VIEJA_PRIMERO
+                                else a["dias"]))
+    por_tipo = {t: sum(1 for a in alertas if a["tipo"] == t) for t in tipos}
     return {
         "generado": datetime.now(timezone.utc).isoformat(),
-        "umbrales": {"trial_dias": ALERTAS_TRIAL_DIAS, "pago_dias": ALERTAS_PAGO_DIAS},
+        "reglas": tipos,
+        "umbrales": _umbrales(tipos),
         # La hora y la zona salen de aqui para que la regla escrita en el dashboard sea la
         # que de verdad rige, y no unos numeros copiados a mano en el HTML.
         "hora": SYNC_PLANES_HORA,
@@ -206,28 +396,68 @@ async def evaluar(conn: asyncpg.Connection) -> dict:
     }
 
 
+def _dia(iso: str) -> str:
+    """'2026-12-18' -> '18/12/2026'."""
+    return datetime.strptime(iso, "%Y-%m-%d").strftime("%d/%m/%Y")
+
+
+def _hace_dias(n: int) -> str:
+    return "ayer" if n == 1 else f"hace {n} días"
+
+
+def _detalle_equipo(a: dict) -> str:
+    """Que pasa con el lead, para las dos alertas del equipo. Texto plano, sin escapar."""
+    if a["tipo"] == "seguimiento_vencido":
+        return f"El siguiente paso era para el {_dia(a['fecha'])} y venció {_hace_dias(a['dias'])}"
+    detalle = f"Sin atender desde el {_local(a['desde'])} ({_hace(a['horas'])})"
+    if a.get("sin_responsable"):
+        detalle += ". No tiene responsable: asígnalo o tómalo"
+    return detalle
+
+
+def _paso(a: dict) -> str:
+    """El siguiente paso, avisando cuando lo dejo el bot y no una persona."""
+    return a["siguiente_paso"] + (" (lo anotó el agente)" if a.get("autor") == "bot" else "")
+
+
 def _linea(a: dict) -> str:
     quien = a["nombre"] + (f" ({a['empresa']})" if a["empresa"] else "")
     if a["tipo"] == "trial_por_vencer":
         cuando = "vence HOY" if a["dias"] == 0 else f"vence en {a['dias']} día{'s' if a['dias'] != 1 else ''}"
         detalle = f"{cuando} ({a['fecha']})"
-    else:
+    elif a["tipo"] == "pago_estancado":
         detalle = f"{a['dias']} días esperando aprobación (desde {a['fecha']})"
-    paso = f"\n     Siguiente paso: {a['siguiente_paso']}" if a.get("siguiente_paso") else ""
+    else:
+        detalle = _detalle_equipo(a)
+    paso = f"\n     Siguiente paso: {_paso(a)}" if a.get("siguiente_paso") else ""
     url = f"\n     {a['url']}" if a.get("url") else ""
     return f"  • {quien} — {a['telefono']}\n     {detalle}{paso}{url}"
 
 
-def _pie(datos: dict) -> str:
+# Que regla dispara cada aviso, dicha en el pie. Las de MAU con el texto de siempre.
+FRASE_PIE = {
+    "trial_por_vencer": lambda u: f"pruebas que vencen en {u['trial_dias']} días o menos",
+    "pago_estancado": lambda u: f"pagos que llevan {u['pago_dias']} días o más sin aprobarse",
+    "seguimiento_vencido": lambda u: "leads abiertos cuyo siguiente paso ya pasó de fecha",
+    "lead_sin_atender": lambda u: (f"leads que llevan {u['sin_atender_horas']} horas o más sin una "
+                                   "etapa, una nota ni un siguiente paso del equipo en el dashboard"),
+}
+
+
+def _pie(datos: dict, alertas: Optional[list[dict]] = None) -> str:
     """Por que te llega esto y por que hoy. Va en TODOS los mensajes.
 
     El encargo pedia que quedara escrito con cuanta antelacion se avisa y quien actua. En la
     configuracion no vale: quien recibe el aviso no lee el .env.
     """
     u = datos["umbrales"]
-    return (f"Aviso automático de {NOMBRE}: pruebas que vencen en {u['trial_dias']} días o menos, "
-            f"y pagos que llevan {u['pago_dias']} días o más sin aprobarse.\n"
-            "Te llega a ti porque figuras como responsable de estos leads en el dashboard.")
+    frases = [FRASE_PIE[t](u) for t in (datos.get("reglas") or TIPOS)]
+    lista = frases[0] if len(frases) == 1 else ", ".join(frases[:-1]) + ", y " + frases[-1]
+    por_que = "Te llega a ti porque figuras como responsable de estos leads en el dashboard."
+    if any(a.get("sin_responsable") for a in alertas or []):
+        por_que = ("Te llega a ti porque figuras como responsable de estos leads en el dashboard, "
+                   "o porque recibes los que todavía no tienen responsable.")
+    return f"Aviso automático de {NOMBRE}: {lista}.\n{por_que}"
 
 
 def formatear(datos: dict, alertas: list[dict], dueno: str) -> str:
@@ -242,20 +472,27 @@ def formatear(datos: dict, alertas: list[dict], dueno: str) -> str:
         if del_tipo:
             partes.append(f"\n_{titulo}_")
             partes += [_linea(a) for a in del_tipo]
-    partes.append("\n" + _pie(datos))
+    partes.append("\n" + _pie(datos, alertas))
     return "\n".join(partes)
+
+
+ASUNTO = {
+    "trial_por_vencer": ("prueba por vencer", "pruebas por vencer"),
+    "pago_estancado": ("pago sin aprobar", "pagos sin aprobar"),
+    "seguimiento_vencido": ("seguimiento vencido", "seguimientos vencidos"),
+    "lead_sin_atender": ("lead sin atender", "leads sin atender"),
+}
 
 
 def _asunto(alertas: list[dict]) -> str:
     """Asunto que se entiende sin abrir el correo, desde la lista de la bandeja."""
-    t = sum(1 for a in alertas if a["tipo"] == "trial_por_vencer")
-    p = len(alertas) - t
     trozos = []
-    if t:
-        trozos.append(f"{t} prueba{'s' if t != 1 else ''} por vencer")
-    if p:
-        trozos.append(f"{p} pago{'s' if p != 1 else ''} sin aprobar")
-    return f"{NOMBRE} · " + " y ".join(trozos)
+    for tipo, (uno, varios) in ASUNTO.items():
+        n = sum(1 for a in alertas if a["tipo"] == tipo)
+        if n:
+            trozos.append(f"{n} {uno if n == 1 else varios}")
+    lista = " y ".join(trozos) if len(trozos) < 3 else ", ".join(trozos[:-1]) + " y " + trozos[-1]
+    return f"{NOMBRE} · " + lista
 
 
 def _cuantos(n: int, html: bool = False) -> str:
@@ -277,7 +514,7 @@ def texto_correo(datos: dict, alertas: list[dict], dueno: str) -> str:
             partes.append(titulo.upper())
             partes += [_linea(a) for a in del_tipo]
             partes.append("")
-    partes += ["--", _pie(datos)]
+    partes += ["--", _pie(datos, alertas)]
     return "\n".join(partes)
 
 
@@ -305,13 +542,16 @@ def html_correo(datos: dict, alertas: list[dict], dueno: str) -> str:
                            else f"vence en <b>{a['dias']} día{'s' if a['dias'] != 1 else ''}</b>")
                 detalle += f" ({_esc(a['fecha'])})"
                 color = "#dc2626" if a["dias"] <= 1 else "#d97706"
-            else:
+            elif a["tipo"] == "pago_estancado":
                 detalle = (f"<b>{a['dias']} días</b> esperando aprobación "
                            f"(desde {_esc(a['fecha'])})")
                 color = "#dc2626"
+            else:
+                detalle = _esc(_detalle_equipo(a))
+                color = "#d97706" if a["tipo"] == "seguimiento_vencido" and a["dias"] <= 1 else "#dc2626"
             empresa = f" · {_esc(a['empresa'])}" if a["empresa"] else ""
             paso = (f'<div style="font:13px/1.5 Arial,sans-serif;color:#475569;margin-top:4px">'
-                    f'Siguiente paso: {_esc(a["siguiente_paso"])}</div>') if a.get("siguiente_paso") else ""
+                    f'Siguiente paso: {_esc(_paso(a))}</div>') if a.get("siguiente_paso") else ""
             enlace = (f'<div style="margin-top:6px"><a href="{_esc(a["url"])}" '
                       f'style="font:13px Arial,sans-serif;color:#2563eb">Abrir en el dashboard</a></div>'
                       ) if a.get("url") else ""
@@ -332,7 +572,7 @@ def html_correo(datos: dict, alertas: list[dict], dueno: str) -> str:
         f'{_cuantos(len(alertas), html=True)} que hagas algo hoy.</p>'
         + "".join(bloques) +
         '<p style="font:12px/1.6 Arial,sans-serif;color:#94a3b8;border-top:1px solid #e2e8f0;'
-        f'padding-top:12px;margin-top:24px">{_esc(_pie(datos)).replace(chr(10), "<br>")}</p>'
+        f'padding-top:12px;margin-top:24px">{_esc(_pie(datos, alertas)).replace(chr(10), "<br>")}</p>'
         '</div>'
     )
 
@@ -361,9 +601,10 @@ def _clave(a: dict) -> str:
 
     Para un trial es su fecha de vencimiento y para un pago el dia en que entro en
     verificacion: asi el mismo aviso no se repite cada mañana, pero un trial renovado
-    (vencimiento nuevo) o un pago que vuelve a atascarse si generan una alerta nueva.
+    (vencimiento nuevo) o un pago que vuelve a atascarse si generan una alerta nueva. Para un
+    seguimiento, la fecha del siguiente paso. «Sin atender» trae la suya: quien lo tiene.
     """
-    return a["fecha"]
+    return a.get("clave") or a["fecha"]
 
 
 async def _reservar(conn: asyncpg.Connection, alertas: list[dict]) -> list[dict]:
@@ -401,10 +642,31 @@ async def revisar_y_avisar(conn: asyncpg.Connection) -> dict:
 
     Cada persona se procesa por separado, asi que si falla el correo de una, las demas se
     envian igual y solo se reintenta la suya.
+
+    Evalua las reglas de la pasada diaria; «sin atender» va aparte (revisar_sin_atender).
     """
-    datos = await evaluar(conn)
+    return await _repartir(conn, await evaluar(conn, DIARIAS))
+
+
+async def revisar_sin_atender(conn: asyncpg.Connection,
+                              ahora: Optional[datetime] = None) -> Optional[dict]:
+    """Avisa los leads que llevan SIN_ATENDER_HORAS sin rastro del equipo. Corre cada 5 minutos.
+
+    Fuera del horario del equipo no manda nada: lo que se quede sin atender de noche sale en
+    la primera vuelta de la mañana, con las horas que de verdad lleva esperando. None si la
+    alerta esta apagada en este perfil.
+    """
+    if not SIN_ATENDER_HORAS:
+        return None
+    if not en_horario(ahora):
+        return {"en_horario": False, "enviadas": 0, "fallos": []}
+    return {"en_horario": True, **await _repartir(conn, await evaluar(conn, ("lead_sin_atender",)))}
+
+
+async def _repartir(conn: asyncpg.Connection, datos: dict) -> dict:
+    """Manda a cada responsable sus alertas nuevas, por los canales que tenga."""
     r = {**datos, "enviadas": 0, "repetidas": 0, "sin_canal": 0,
-         "por_tipo": {t: 0 for t in TIPOS}, "fallos": []}
+         "por_tipo": {t: 0 for t in datos["reglas"]}, "fallos": []}
 
     for dueno in sorted({a["responsable"] for a in datos["alertas"]}):
         suyas = [a for a in datos["alertas"] if a["responsable"] == dueno]
@@ -439,7 +701,7 @@ async def revisar_y_avisar(conn: asyncpg.Connection) -> dict:
                         "generado": datos["generado"],
                         "umbrales": datos["umbrales"],
                         "responsable": dueno,
-                        "resumen": {t: sum(1 for a in nuevas if a["tipo"] == t) for t in TIPOS},
+                        "resumen": {t: sum(1 for a in nuevas if a["tipo"] == t) for t in datos["reglas"]},
                         "texto": formatear(datos, nuevas, dueno),
                         "alertas": nuevas,
                     })

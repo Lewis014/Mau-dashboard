@@ -683,10 +683,30 @@ async function loadAlertaBox() {
     el.innerHTML = `${ico('alert')}<div class="notice-body">No se pudieron evaluar las alertas: ${esc(a.detail)}</div>`;
     return;
   }
+  // Un perfil sin ninguna regla no tiene nada que contar aqui.
+  const reglas = a.reglas || [];
+  $('alerta-head').hidden = el.hidden = !reglas.length;
+  if (!reglas.length) return;
   const u = a.umbrales;
-  const canal = (a.canales || []).length
+  const conCanal = (a.canales || []).length;
+  const dias = n => `${n} día${n !== 1 ? 's' : ''}`;
+  // Las de la pasada diaria, cada una con su umbral real.
+  const diarias = {
+    trial_por_vencer: () => `de las pruebas que vencen en <b>${dias(u.trial_dias)} o menos</b>`,
+    pago_estancado: () => `de los pagos que llevan <b>${dias(u.pago_dias)} o más</b> sin aprobarse`,
+    seguimiento_vencido: () => 'de los leads abiertos cuyo <b>siguiente paso ya pasó de fecha</b>',
+  };
+  const frases = reglas.filter(r => diarias[r]).map(r => diarias[r]());
+  const lista = frases.length < 3 ? frases.join(' y ') : `${frases.slice(0, -1).join(', ')} y ${frases.at(-1)}`;
+  const canal = conCanal
     ? `Cada día a las <b>${String(a.hora).padStart(2, '0')}:00</b> se avisa por <b>${esc(a.canales.join(' y '))}</b>`
     : `<b>Sin canal configurado:</b> las reglas se evalúan y salen en la campanita, pero <b>no se envía nada</b>. Se avisaría`;
+  // «Sin atender» se mide en horas y no espera a la pasada diaria.
+  const sinAtender = reglas.includes('lead_sin_atender')
+    ? ` Los leads que llevan <b>${u.sin_atender_horas} hora${u.sin_atender_horas !== 1 ? 's' : ''}</b> sin una
+       etapa, una nota ni un siguiente paso del equipo (contadas desde que llegaron o desde que se asignaron)
+       ${conCanal ? 'se avisan' : 'se avisarían'} <b>en el momento</b>, ${esc(u.horario)}.`
+    : '';
   const frase = n => `${n} lead${n !== 1 ? 's' : ''}`;
   const huerfanos = a.sin_dueno
     ? ` ${frase(a.sin_dueno)} cumplen la regla pero no tienen responsable, así que no generan alerta.`
@@ -695,8 +715,7 @@ async function loadAlertaBox() {
     ? ` <b style="color:var(--crit)">Sin correo configurado: ${esc(a.sin_correo.map(cap).join(', '))}</b> — no reciben nada.`
     : '';
   el.innerHTML = `${ico('bell')}<div class="notice-body">
-      ${canal} de las pruebas que vencen en <b>${u.trial_dias} día${u.trial_dias !== 1 ? 's' : ''} o menos</b>
-      y de los pagos que llevan <b>${u.pago_dias} día${u.pago_dias !== 1 ? 's' : ''} o más</b> sin aprobarse.
+      ${frases.length ? `${canal} ${lista}.` : ''}${sinAtender}
       Cada persona recibe <b>solo sus leads</b>.${huerfanos}${sinCorreo}
       <div class="notice-actions">
         <button type="button" class="btn btn-secondary btn-sm" onclick="verAlertas()">
@@ -704,15 +723,25 @@ async function loadAlertaBox() {
       </div></div>`;
 }
 
+/* «hace 5 horas» / «hace 3 días», igual que en el correo (alertas._hace). */
+function haceHoras(h) {
+  if (h < 48) return `hace <b>${h} hora${h !== 1 ? 's' : ''}</b>`;
+  return `hace <b>${Math.floor(h / 24)} días</b>`;
+}
+
 function alertaItem(x) {
-  const detalle = x.tipo === 'trial_por_vencer'
-    ? `Prueba ${x.dias === 0 ? '<b>vence hoy</b>' : `vence en <b>${x.dias} día${x.dias !== 1 ? 's' : ''}</b>`} (${esc(fmtDia(x.fecha))})`
-    : `Pago esperando aprobación desde hace <b>${x.dias} días</b> (${esc(fmtDia(x.fecha))})`;
+  const detalle = {
+    trial_por_vencer: () => `Prueba ${x.dias === 0 ? '<b>vence hoy</b>' : `vence en <b>${x.dias} día${x.dias !== 1 ? 's' : ''}</b>`} (${esc(fmtDia(x.fecha))})`,
+    pago_estancado: () => `Pago esperando aprobación desde hace <b>${x.dias} días</b> (${esc(fmtDia(x.fecha))})`,
+    seguimiento_vencido: () => `Seguimiento para el ${esc(fmtDia(x.fecha))}: venció ${x.dias === 1 ? '<b>ayer</b>' : `hace <b>${x.dias} días</b>`}`,
+    lead_sin_atender: () => `Sin atender desde ${esc(fmtFechaHora(x.desde))} (${haceHoras(x.horas)})`
+      + (x.sin_responsable ? ' · <b>sin responsable</b>' : ''),
+  }[x.tipo]?.() ?? esc(x.tipo);
   return `<button type="button" class="alerta-item" onclick="irAlerta('${esc(x.lead_id)}')">
       <div><b>${esc(x.nombre)}</b>${x.empresa ? ' · ' + esc(x.empresa) : ''}
-        <code>+${esc(x.telefono)}</code></div>
+        <code>${esc(x.telefono)}</code></div>
       <div class="hint">${detalle}</div>
-      ${x.siguiente_paso ? `<div class="hint">Siguiente paso: ${esc(x.siguiente_paso)}</div>` : ''}
+      ${x.siguiente_paso ? `<div class="hint">Siguiente paso: ${esc(x.siguiente_paso)}${x.autor === 'bot' ? ' (lo anotó el agente)' : ''}</div>` : ''}
     </button>`;
 }
 
