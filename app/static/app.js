@@ -1960,7 +1960,7 @@ function renderBriefDoc(b) {
     <div class="bd-title">${esc(b.titulo)}</div>
     <div class="bd-sub">
       ${b.qualified ? '<span class="badge badge-green">Calificado</span>' : '<span class="badge badge-gray">No calificado</span>'}
-      ${prob != null ? `<span class="badge badge-blue">Score de conversión: ${prob}</span>` : ''}
+      ${prob != null && FUNCIONES.puntaje ? `<span class="badge badge-blue">Score de conversión: ${prob}</span>` : ''}
     </div>
     <div class="bd-section"><h4>Datos de contacto</h4>${kvGrid(leadRows)}</div>
     ${b.perfil.length ? `<div class="bd-section"><h4>Perfil del negocio</h4>${kvGrid(b.perfil)}</div>` : ''}
@@ -1981,7 +1981,7 @@ function renderBriefDoc(b) {
       <div class="bd-nota">${esc(b.ultima_nota.texto)}<span class="firma">— ${esc(cap(b.ultima_nota.autor))}, ${esc(fmtFechaHora(b.ultima_nota.fecha))}</span></div>
     </div>` : ''}
     <div class="bd-section"><h4>Acción sugerida</h4>
-      <div class="bd-next">${esc(b.siguiente_paso.accion)}<br><a href="${esc(b.siguiente_paso.link)}" target="_blank" rel="noopener">${esc(b.siguiente_paso.link)}</a></div>
+      <div class="bd-next">${esc(b.siguiente_paso.accion)}${b.siguiente_paso.link ? `<br><a href="${esc(b.siguiente_paso.link)}" target="_blank" rel="noopener">${esc(b.siguiente_paso.link)}</a>` : ''}</div>
     </div>
     <div class="bd-foot">${esc(PERFIL.marca.brief_pie)}</div>
   </div>`;

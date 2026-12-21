@@ -958,7 +958,7 @@ async def lifespan(app: FastAPI):
         print("[diario] desactivado (SYNC_PLANES_HORA=-1)", flush=True)
 
     tarea_frecuente = asyncio.create_task(_tareas_frecuentes())
-    print("[frecuente] cada 5 min: urgentes de la feria por correo; cada 30: sus conversaciones", flush=True)
+    print("[frecuente] cada 5 min: urgentes por correo; cada 30: sus conversaciones", flush=True)
 
     # Quien entra en el reparto, dicho en voz alta al arrancar: un nombre mal escrito aqui
     # deja a esa persona sin su parte del lote y no lo notaria nadie hasta contar los leads.
