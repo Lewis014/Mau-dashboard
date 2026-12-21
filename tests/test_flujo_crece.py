@@ -28,8 +28,7 @@ NODE = shutil.which("node")
 con_node = pytest.mark.skipif(not NODE, reason="no hay Node")
 HARNES = RAIZ / "tests" / "n8n_codigo.js"
 AGENDA = "https://agenda.example.com/crece"
-CREDS = {"cred_postgres": "pg-crece", "cred_chatwoot": "cw-crece", "cred_anthropic": "an-crece",
-         "cred_openai": "oa-crece"}
+CREDS = {"cred_postgres": "pg-crece", "cred_chatwoot": "cw-crece", "cred_anthropic": "an-crece"}
 
 
 def _args(**cambios) -> Namespace:
@@ -97,8 +96,7 @@ def test_no_queda_ningun_nodo_de_hubspot_telegram_ni_pbf(flujo):
 def test_credenciales_propias_y_compartidas(flujo, v4):
     wf, _ = flujo
     usadas = {(t, c["id"]) for n in wf["nodes"] for t, c in (n.get("credentials") or {}).items()}
-    assert {t for t, _ in usadas} == {"postgres", "httpHeaderAuth", "anthropicApi", "openAiApi",
-                                      "redis", "qdrantApi", "s3"}
+    assert {t for t, _ in usadas} == {"postgres", "httpHeaderAuth", "anthropicApi", "redis"}
     for tipo, cid in usadas:
         if tipo in b.PROPIAS:
             assert cid == CREDS[f"cred_{b.PROPIAS[tipo][0]}"]
@@ -110,11 +108,16 @@ def test_el_revisor_encuentra_lo_de_mau(flujo, v4):
     _nodo(wf, "Redis Del Buffer")["parameters"]["key"] = "=ws:buffer:{{ $json.x }}"
     _nodo(wf, "Leads Dataset — Upsert")["position"][1] = 0
     wf["connections"]["Agent Assigned?"]["main"][1].append({"node": "No existe", "type": "main", "index": 0})
+    _nodo(wf, "Claude Chat Model")["parameters"]["options"]["temperature"] = 0.2
+    wf["connections"]["Postgres Chat Memory"]["ai_tool"] = [[{"node": "AI Sales Agent", "type": "ai_tool",
+                                                             "index": 0}]]
     errores = " | ".join(b.revisar(wf, v4))
     assert "memoria del bot de MAU" in errores
     assert "Redis Del Buffer: clave de Redis sin el prefijo" in errores
     assert "No existe: el destino no existe" in errores
     assert "las ramas correrian en este orden" in errores
+    assert "opciones ['temperature'], que Claude Haiku 5.5 rechaza" in errores
+    assert "le quedaron herramientas ['Postgres Chat Memory']" in errores
 
 
 def test_no_acepta_credenciales_ni_cuenta_de_mau(v4):
@@ -128,19 +131,41 @@ def test_no_acepta_credenciales_ni_cuenta_de_mau(v4):
         b.main(["--cuenta", "0"])
 
 
-def test_borrador_y_base_de_conocimiento(tmp_path):
+def test_borrador(tmp_path):
     r = b.main(["--salida", str(tmp_path), "--agenda", ""])
     assert r["flujo"]["name"].endswith("(BORRADOR)")
     assert r["seguimiento"]["name"].endswith("(BORRADOR)")
-    assert len(r["pendientes"]) == 6
+    assert len(r["pendientes"]) == 5
     assert any(p.startswith("--cuenta") for p in r["pendientes"])
-    assert (tmp_path / b.ARCHIVO).is_file() and (tmp_path / b.ARCHIVO_SEGUIMIENTO).is_file()
-    docs = sorted((tmp_path / "kb").iterdir())
-    assert [d.name for d in docs] == ["preguntas-frecuentes.md", "servicios.md"]
-    for d in docs:
-        texto = d.read_text(encoding="utf-8")
-        assert "<!--" not in texto and "{{" not in texto and "Crece Group" in texto
-    assert "Contabilidad mensual" in (tmp_path / "kb" / "servicios.md").read_text(encoding="utf-8")
+    assert not any("openai" in p for p in r["pendientes"])
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([b.ARCHIVO, b.ARCHIVO_SEGUIMIENTO])
+    with pytest.raises(SystemExit):
+        b.main(["--salida", str(tmp_path), "--cred-openai", "x"])
+
+
+def test_la_base_de_conocimiento_va_en_el_prompt(flujo):
+    wf, _ = flujo
+    prompt = _nodo(wf, "AI Sales Agent")["parameters"]["options"]["systemMessage"]
+    docs = b.armar_kb()
+    assert list(docs) == sorted(docs) and len(docs) >= 2
+    for texto in docs.values():
+        assert "<!--" not in texto and "{{" not in texto and "EJEMPLO" not in texto
+        assert texto.strip() in prompt
+    # Primero el detalle de los servicios, despues las preguntas frecuentes.
+    assert prompt.index("INFORMACIÓN DE Crece Group") < prompt.index("## Precios") < prompt.index("¿Cuánto cuesta?")
+    assert "Search_" not in prompt
+    # Sin busqueda: ni Qdrant, ni MinIO, ni embeddings, ni herramientas en el agente.
+    tipos = " ".join(n["type"] for n in wf["nodes"]).lower()
+    for pieza in ("qdrant", "s3", "minio", "embeddings", "vectorstore", "toolvectorstore"):
+        assert pieza not in tipos
+    assert not [o for o, s in wf["connections"].items() if "ai_tool" in s]
+    assert not [n for n in wf["nodes"] if n["type"] == "n8n-nodes-base.webhook" and n["name"] != "Chatwoot"]
+
+
+def test_la_base_de_conocimiento_tiene_tope(monkeypatch):
+    monkeypatch.setattr(b, "TOPE_KB", 100)
+    with pytest.raises(SystemExit, match="el tope es 100"):
+        b.armar_kb()
 
 
 def test_el_prompt_explica_motivos_y_servicios_del_perfil(flujo):

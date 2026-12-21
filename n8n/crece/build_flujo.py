@@ -3,16 +3,16 @@ y el seguimiento automatico, a partir del «Re-engagement Follow-up».
 
 Lee el V4 ya construido (contatech-aegis/AI Sales Agent V4.json) sin modificarlo ni copiarlo: ese
 archivo lleva en claro un token de HubSpot. Se queda con los nodos de SE_QUEDAN, cambia lo que es
-de MAU (cuenta y bandeja de Chatwoot, credenciales, claves de Redis, memoria, base de conocimiento
-y webhooks) y escribe el flujo de Crece en n8n/crece/salida/. Del seguimiento de MAU
+de MAU (cuenta y bandeja de Chatwoot, credenciales, claves de Redis, memoria y webhook), pone la
+base de conocimiento de Crece dentro del prompt del agente y escribe el flujo de Crece en
+n8n/crece/salida/. Del seguimiento de MAU
 (contatech-aegis/Re-engagement Follow-up.json, tambien solo lectura) toma los nodos y les pone
 el SQL, el codigo y los textos de Crece. No publica nada: los JSON se importan a mano en n8n (ver
 docs/instancia-crece.md).
 
     python n8n/crece/build_flujo.py                    # borrador: sin cuenta, bandeja ni credenciales
     python n8n/crece/build_flujo.py --cuenta ID --bandeja ID --cred-postgres ID --cred-chatwoot ID \\
-        --cred-anthropic ID --cred-openai ID [--agenda URL] [--v4 RUTA] \\
-        [--reenganche RUTA] [--salida DIR]
+        --cred-anthropic ID [--agenda URL] [--v4 RUTA] [--reenganche RUTA] [--salida DIR]
 
 Lo propio de Crece sale de app/perfiles/crece.py (prefijo de la memoria, motivos urgentes,
 servicios, marca, agenda y textos del seguimiento), para que los flujos y el dashboard no se
@@ -24,7 +24,6 @@ import copy
 import hashlib
 import json
 import re
-import shutil
 import sys
 import uuid
 from pathlib import Path
@@ -47,14 +46,15 @@ ID_FLUJO = hashlib.sha256(b"crece-agente-whatsapp").hexdigest()[:16]
 # tiene otras cuentas que no son de Crece.
 CUENTA_PENDIENTE = "PENDIENTE"
 PREFIJO_REDIS = "crece:"
-COLECCION = "crece_knowledge_base"
-CARPETA_KB = "crece/"
 RUTA_WEBHOOK = "crece-chatwoot-events"
-RUTA_INYECTOR = "crece-minio-doc-injector"
 CHATWOOT_API = "http://chatwoot_web:3000/api/v1/accounts/"
-# Vectores de text-embedding-3-small, el modelo por defecto del nodo de embeddings de OpenAI. La
-# coleccion se crea con este tamaño antes de la primera carga (nodo 'Qdrant — Crear Colección').
-DIMENSION = 1536
+# La base de conocimiento (n8n/crece/kb/) va entera en el prompt, y el prompt se manda en cada
+# turno: este tope (unos 8.000 tokens) avisa antes de que pese en el costo. Si Crece manda mas que
+# esto, conviene recortarla o volver a una busqueda.
+TOPE_KB = 30_000
+# Opciones del modelo que no se tocan: Claude Haiku 5.5 rechaza (400) temperatura, topK y topP
+# distintos de los suyos y el thinking con presupuesto. Sin ellas, cambiar el modelo es cambiar el id.
+OPCIONES_MODELO_PROHIBIDAS = {"temperature", "topK", "topP", "thinking", "thinkingBudget"}
 
 # Flujos de MAU en n8n: un JSON con uno de estos ids pisaria el flujo de MAU al importarse.
 FLUJOS_MAU = ("5F4fSXsXg9mCTH55", "Uzco0C1N0v44mctx")
@@ -64,11 +64,9 @@ PROPIAS = {
     "postgres":       ("postgres",  "Postgres Crece"),
     "httpHeaderAuth": ("chatwoot",  "Chatwoot Crece"),
     "anthropicApi":   ("anthropic", "Anthropic Crece"),
-    "openAiApi":      ("openai",    "OpenAI Crece"),
 }
-# Las que se comparten: el mismo Redis (claves con prefijo), el mismo Qdrant (otra coleccion) y el
-# mismo MinIO (otra carpeta).
-COMPARTIDAS = ("redis", "qdrantApi", "s3")
+# La que se comparte: el mismo Redis, con las claves de Crece bajo su prefijo.
+COMPARTIDAS = ("redis",)
 
 SE_QUEDAN = {
     # Entrada y debounce.
@@ -79,9 +77,7 @@ SE_QUEDAN = {
     "Chatwoot — Search Contact", "Chatwoot — Get Conversations", "Chatwoot — Process Contact",
     "Agent Assigned?", "Leads Dataset — Read Current", "Format Lead Context",
     # Agente.
-    "AI Sales Agent", "Claude Chat Model", "Postgres Chat Memory", "Search_Commercial_Info",
-    "Qdrant — Search_Commercial_Info", "Claude Model (RAG) - Search_Commercial_Info",
-    "Embeddings OpenAI (Query) - Search_Commercial_Info",
+    "AI Sales Agent", "Claude Chat Model", "Postgres Chat Memory",
     # Respuesta y guardado.
     "Parse Agent Output", "Has Reply?", "HTTP Request", "¿Reintentar Una Vez?",
     "Reintento — Mismo Prompt", "Leads Dataset — Upsert",
@@ -89,12 +85,6 @@ SE_QUEDAN = {
     "Redis Set Last TS", "Redis GET Last TS", "Switch1", "Wait 60s Inactivity",
     "Redis SET Retry Count", "Lead Qualified?", "Chatwoot — Preparar Nota",
     "Chatwoot — Nota de Lead Calificado", "Chatwoot — Marcar Nota",
-    # Base de conocimiento.
-    "Trigger — Inject Docs from MinIO", "Trigger — Midnight Sync", "MinIO — Listar Commercial",
-    "Filtrar Archivos MD", "Qdrant — Vaciar Colección", "Recuperar Archivos",
-    "Loop sobre Commercial", "MinIO — Descargar Commercial", "Preparar Documento",
-    "Preparar Documento para Qdrant", "Qdrant — Insert Documents", "Embeddings OpenAI (Insert)",
-    "Document Loader", "Text Splitter — Chunks", "Log Sync OK",
 }
 SE_VAN = {
     # HubSpot y Telegram no van en el flujo de Crece (decision del 20/12/2026).
@@ -107,6 +97,15 @@ SE_VAN = {
     # Soporte de la plataforma MAU (coleccion 'tutorials').
     "Search_Support_Info", "Qdrant — Search_Support_Info",
     "Embeddings OpenAI - Search_Support_Info", "Claude Model (RAG) - Search_Support_Info",
+    # Base de conocimiento por busqueda (Qdrant, MinIO y embeddings de OpenAI). En Crece va dentro
+    # del prompt: es corta, y asi no hace falta una clave de OpenAI (decision del 21/12/2026).
+    "Search_Commercial_Info", "Qdrant — Search_Commercial_Info",
+    "Claude Model (RAG) - Search_Commercial_Info", "Embeddings OpenAI (Query) - Search_Commercial_Info",
+    "Trigger — Inject Docs from MinIO", "Trigger — Midnight Sync", "MinIO — Listar Commercial",
+    "Filtrar Archivos MD", "Qdrant — Vaciar Colección", "Recuperar Archivos",
+    "Loop sobre Commercial", "MinIO — Descargar Commercial", "Preparar Documento",
+    "Preparar Documento para Qdrant", "Qdrant — Insert Documents", "Embeddings OpenAI (Insert)",
+    "Document Loader", "Text Splitter — Chunks", "Log Sync OK",
 }
 
 # Solo la cuenta y la bandeja de Crece. Va al principio de 'Message Extractor'.
@@ -181,10 +180,6 @@ PARAMS_UPSERT = (
     "$json.utmCampaign || '', $json.siguientePaso || '', $json.urgente || '', $json.noContactar === true ] }}"
 )
 
-DESCRIPCION_KB = (f"Base de conocimiento de {PERFIL.MARCA['nombre']}: sus servicios, cómo trabaja y "
-                  "preguntas frecuentes. Úsala antes de describir un servicio. No inventes nada que no "
-                  "esté aquí.")
-
 NOTA_ORIGEN = (f"## Flujo de {PERFIL.MARCA['nombre']}\nLo arma `n8n/crece/build_flujo.py`, en el repo del "
                "dashboard, a partir del AI Sales Agent V4. No se edita a mano: se cambia el script y se "
                "vuelve a importar.")
@@ -196,7 +191,8 @@ PROHIBIDOS = [
     (r"(?i)telegram", "Telegram"),
     (r"sales-bot-", "la memoria del bot de MAU"),
     (r"accounts/1/|accountId: '1'", "la cuenta 1 de Chatwoot (MAU)"),
-    (r"(?<!crece_)knowledge_base", "la coleccion de Qdrant de MAU"),
+    (r"knowledge_base|knowledge-base", "la base de conocimiento de MAU en Qdrant o MinIO"),
+    (r"Search_\w+_Info", "una herramienta de busqueda, que el agente de Crece no tiene"),
     (r"tutorials", "la coleccion de soporte de MAU"),
     (r"\bMAU\b", "la marca MAU"),
     (r"(?i)contatech", "la marca Contatech"),
@@ -335,6 +331,7 @@ def servicios() -> dict:
 
 def armar_prompt(agenda: str) -> str:
     lista = "\n".join(f"- {d['nombre']} (clave: {k}): {d['desc']}" for k, d in PERFIL.MODULOS.items())
+    kb = "\n\n".join(t.strip() for t in armar_kb().values())
     if agenda:
         paso = (f"- Para agendar, comparte este enlace: {agenda}. El cliente elige el día y la hora; "
                 "tú nunca confirmas una hora.")
@@ -345,7 +342,8 @@ def armar_prompt(agenda: str) -> str:
               .replace("{{MARCA}}", PERFIL.MARCA["nombre"])
               .replace("{{SERVICIOS}}", lista)
               .replace("{{AGENDA}}", paso)
-              .replace("{{TIPOS_CLIENTE}}", ", ".join(f'"{t}"' for t in tipos_cliente())))
+              .replace("{{TIPOS_CLIENTE}}", ", ".join(f'"{t}"' for t in tipos_cliente()))
+              .replace("{{BASE_CONOCIMIENTO}}", kb.strip()))
     # El system message es una expresion de n8n ('=' al inicio): un {{ suelto se evaluaria.
     if "{{" in prompt or "}}" in prompt:
         raise SystemExit("system-prompt.md: quedo un marcador sin reemplazar")
@@ -359,15 +357,21 @@ def armar_prompt(agenda: str) -> str:
 
 
 def armar_kb() -> dict[str, str]:
-    detalle = "\n\n".join(f"### {d['nombre']}\n\n{d['desc']}" for d in PERFIL.MODULOS.values())
+    """Los documentos de n8n/crece/kb/, en el orden de su nombre (1-, 2-...), ya sin comentarios.
+    Van en el prompt."""
     docs = {}
     for plantilla in sorted((AQUI / "kb").glob("*.md")):
-        texto = (sin_comentarios(plantilla.read_text(encoding="utf-8"))
-                 .replace("{{MARCA}}", PERFIL.MARCA["nombre"])
-                 .replace("{{SERVICIOS_KB}}", detalle))
-        if "{{" in texto:
-            raise SystemExit(f"kb/{plantilla.name}: quedo un marcador sin reemplazar")
+        texto = sin_comentarios(plantilla.read_text(encoding="utf-8")).replace("{{MARCA}}", PERFIL.MARCA["nombre"])
+        # El prompt es una expresion de n8n: un {{ o un }} se evaluaria.
+        if "{{" in texto or "}}" in texto:
+            raise SystemExit(f"kb/{plantilla.name}: quedo un marcador sin reemplazar o unas llaves dobles")
         docs[plantilla.name] = texto
+    if not docs:
+        raise SystemExit("n8n/crece/kb/ esta vacia: el agente no tendria de donde sacar la informacion")
+    total = sum(len(t) for t in docs.values())
+    if total > TOPE_KB:
+        raise SystemExit(f"n8n/crece/kb/ tiene {total} caracteres y el tope es {TOPE_KB}: va entera en "
+                         "cada turno. Recortarla, o subir TOPE_KB sabiendo lo que cuesta.")
     return docs
 
 
@@ -495,7 +499,6 @@ def construir(a, v4: dict) -> tuple[dict, list[str]]:
 
     # ── Webhooks propios ─────────────────────────────────────────────────────────────────
     P("Chatwoot")["path"] = RUTA_WEBHOOK
-    P("Trigger — Inject Docs from MinIO")["path"] = RUTA_INYECTOR
 
     # ── Cuenta y bandeja de Chatwoot ─────────────────────────────────────────────────────
     js = P("Message Extractor")["jsCode"]
@@ -534,7 +537,6 @@ def construir(a, v4: dict) -> tuple[dict, list[str]]:
 
     # ── Agente ───────────────────────────────────────────────────────────────────────────
     P("AI Sales Agent")["options"]["systemMessage"] = "=" + armar_prompt(a.agenda)
-    P("Search_Commercial_Info")["description"] = DESCRIPCION_KB
     P("Format Lead Context")["jsCode"] = inyectar(
         leer("format-lead-context.js"), {"SERVICIOS": servicios(), "MOTIVOS": PERFIL.MOTIVOS_URGENTES,
                                          "SEGUIMIENTO": mensajes_seguimiento(a.agenda)},
@@ -569,40 +571,6 @@ def construir(a, v4: dict) -> tuple[dict, list[str]]:
                                 "Chatwoot — Marcar Nota"), start=1):
         N[nombre]["position"] = [lx + 224 * i, ly]
 
-    # ── Base de conocimiento propia ──────────────────────────────────────────────────────
-    for nombre in ("Qdrant — Search_Commercial_Info", "Qdrant — Insert Documents"):
-        rl = P(nombre)["qdrantCollection"]
-        if rl.get("value") != "knowledge_base":
-            raise SystemExit(f"{nombre}: coleccion inesperada en el V4")
-        P(nombre)["qdrantCollection"] = {"__rl": True, "mode": "list", "value": COLECCION}
-        N[nombre]["notes"] = f"Coleccion propia de Crece: {COLECCION}."
-    vaciar = P("Qdrant — Vaciar Colección")
-    vaciar["url"] = reemplazar(vaciar["url"], "/collections/knowledge_base/", f"/collections/{COLECCION}/",
-                               "Qdrant — Vaciar Colección")
-    listar = P("MinIO — Listar Commercial")["options"]
-    if listar.get("folderKey") != "commercial/":
-        raise SystemExit("MinIO — Listar Commercial: carpeta inesperada en el V4")
-    listar["folderKey"] = CARPETA_KB
-    P("Filtrar Archivos MD")["jsCode"] = reemplazar(P("Filtrar Archivos MD")["jsCode"], "commercial/",
-                                                    CARPETA_KB, "Filtrar Archivos MD", veces=2)
-    # La coleccion de Crece no existe la primera vez, y vaciar una coleccion que no existe da error y
-    # corta la carga. Se crea antes; si ya existe, Qdrant responde error y se sigue igual.
-    vx, vy = N["Qdrant — Vaciar Colección"]["position"]
-    crear = {
-        "parameters": {"method": "PUT", "url": f"http://qdrant:6333/collections/{COLECCION}",
-                       "authentication": "predefinedCredentialType", "nodeCredentialType": "qdrantApi",
-                       "sendBody": True, "specifyBody": "json",
-                       "jsonBody": json.dumps({"vectors": {"size": DIMENSION, "distance": "Cosine"}}),
-                       "options": {}},
-        "id": _uuid("nodo/Qdrant — Crear Colección"), "name": "Qdrant — Crear Colección",
-        "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.4, "position": [vx - 224, vy + 176],
-        "credentials": copy.deepcopy(N["Qdrant — Vaciar Colección"]["credentials"]),
-        "executeOnce": True, "onError": "continueRegularOutput",
-        "notes": "Crea la coleccion la primera vez. Si ya existe, Qdrant responde error y se sigue.",
-    }
-    nodos.append(crear)
-    N[crear["name"]] = crear
-
     nota = {
         "parameters": {"content": NOTA_ORIGEN, "height": 180, "width": 440},
         "id": _uuid("nodo/Nota — Origen"), "name": "Nota — Origen del flujo",
@@ -616,8 +584,6 @@ def construir(a, v4: dict) -> tuple[dict, list[str]]:
     con["Leads Dataset — Read Current"]["main"] = [[_conexion("Format Lead Context")]]
     # Calificado -> nota en Chatwoot, sin la cadena de HubSpot.
     con["Lead Qualified?"]["main"] = [[_conexion("Chatwoot — Preparar Nota")]]
-    con["Filtrar Archivos MD"]["main"] = [[_conexion("Qdrant — Crear Colección")]]
-    con["Qdrant — Crear Colección"] = {"main": [[_conexion("Qdrant — Vaciar Colección")]]}
 
     cuerpo = {"nodes": nodos, "connections": con}
     huella = hashlib.sha256(json.dumps(cuerpo, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
@@ -840,9 +806,6 @@ def _revisar_comun(wf: dict, de_mau: list) -> tuple[list[str], set]:
             clave = n["parameters"].get("list") or n["parameters"].get("key") or ""
             if not clave.startswith("=" + PREFIJO_REDIS):
                 errores.append(f"{n['name']}: clave de Redis sin el prefijo {PREFIJO_REDIS}")
-        coleccion = (n["parameters"].get("qdrantCollection") or {}).get("value")
-        if coleccion is not None and coleccion != COLECCION:
-            errores.append(f"{n['name']}: coleccion de Qdrant {coleccion}")
     return errores, alcanzados
 
 
@@ -850,7 +813,7 @@ def revisar(wf: dict, v4: dict) -> list[str]:
     """Lo que no puede salir mal en el flujo del agente. Devuelve los problemas; vacio = listo."""
     errores, alcanzados = _revisar_comun(wf, [v4])
     N = {n["name"]: n for n in wf["nodes"]}
-    for camino in ("HTTP Request", "Leads Dataset — Upsert", "Chatwoot — Marcar Nota", "Qdrant — Insert Documents"):
+    for camino in ("HTTP Request", "Leads Dataset — Upsert", "Chatwoot — Marcar Nota"):
         if camino not in alcanzados:
             errores.append(f"{camino}: quedo fuera del flujo")
     if PERFIL.SESSION_PREFIX not in N["Postgres Chat Memory"]["parameters"]["sessionKey"]:
@@ -867,6 +830,14 @@ def revisar(wf: dict, v4: dict) -> list[str]:
     prompt = N["AI Sales Agent"]["parameters"]["options"]["systemMessage"]
     if "{{" in prompt or "<!--" in prompt:
         errores.append("el prompt tiene un marcador o un comentario sin quitar")
+    # El agente no tiene herramientas: lo que sabe de Crece esta en el prompt.
+    herramientas = [o for o, s in wf["connections"].items() for g in s.get("ai_tool", []) for c in g or []
+                    if c["node"] == "AI Sales Agent"]
+    if herramientas:
+        errores.append(f"AI Sales Agent: le quedaron herramientas {sorted(herramientas)}")
+    opciones = set(N["Claude Chat Model"]["parameters"].get("options") or {}) & OPCIONES_MODELO_PROHIBIDAS
+    if opciones:
+        errores.append(f"Claude Chat Model: opciones {sorted(opciones)}, que Claude Haiku 5.5 rechaza")
     return errores
 
 
@@ -902,20 +873,13 @@ def provisionales() -> list[str]:
 
 
 def escribir(wf: dict, seguimiento: dict, salida: Path) -> list[Path]:
-    """Los dos flujos y la base de conocimiento, en ese orden."""
+    """Los dos flujos, en ese orden. La base de conocimiento ya va dentro del prompt del agente."""
     salida.mkdir(parents=True, exist_ok=True)
     escritos = []
     for flujo, archivo in ((wf, ARCHIVO), (seguimiento, ARCHIVO_SEGUIMIENTO)):
         destino = salida / archivo
         destino.write_text(json.dumps(flujo, ensure_ascii=False, indent=2), encoding="utf-8")
         escritos.append(destino)
-    kb = salida / "kb"
-    if kb.exists():
-        shutil.rmtree(kb)
-    kb.mkdir()
-    for nombre, texto in armar_kb().items():
-        (kb / nombre).write_text(texto, encoding="utf-8")
-        escritos.append(kb / nombre)
     return escritos
 
 
@@ -951,8 +915,9 @@ def main(argv=None) -> dict:
     desde, hasta = PERFIL.SEGUIMIENTO_HORARIO
     print(f"{escritos[1]}: {len(PERFIL.SEGUIMIENTO_MENSAJES)} mensajes, tras "
           f"{PERFIL.SEGUIMIENTO_ESPERA_HORAS} h sin respuesta, de {desde} a {hasta} h (Lima)")
-    print(f"Base de conocimiento: {len(escritos) - 2} documentos en {escritos[0].parent / 'kb'} "
-          f"(subirlos a MinIO, bucket knowledge-base, carpeta {CARPETA_KB})")
+    kb = armar_kb()
+    print(f"Base de conocimiento: {len(kb)} documentos dentro del prompt, "
+          f"{sum(len(t) for t in kb.values())} de {TOPE_KB} caracteres")
     if pendientes:
         print("BORRADOR. Falta, para poder importarlo:\n  " + "\n  ".join(pendientes))
     prov = provisionales()

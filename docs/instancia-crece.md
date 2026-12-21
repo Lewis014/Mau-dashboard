@@ -159,13 +159,14 @@ Para no pisar a MAU, el flujo de Crece usa lo suyo:
 | Cuenta y bandeja de Chatwoot | Cuenta 1, bandeja 1 | Las de Crece. El flujo descarta cualquier otra |
 | Memoria del agente | `sales-bot-<tel>` en la base `n8n` | `crece-bot-<tel>` en la base `crece` |
 | Buffer en Redis | `ws:buffer:<tel>`, `wb:last_ts:<tel>` | Las mismas, con el prefijo `crece:` |
-| Base de conocimiento | Colección `knowledge_base`, carpeta `commercial/` de MinIO | Colección `crece_knowledge_base`, carpeta `crece/` del mismo bucket |
-| Cargar la base de conocimiento | `/webhook/minio-doc-injector-v2` | `/webhook/crece-minio-doc-injector` |
+| Base de conocimiento | Búsqueda en Qdrant (colección `knowledge_base`, cargada desde MinIO con embeddings de OpenAI) | Dentro del prompt del agente, desde `n8n/crece/kb/`. Sin Qdrant, MinIO ni OpenAI |
 | Leads | `leads_dataset` de la base `n8n` | `leads_dataset` de la base `crece` |
-| Credenciales de Postgres, Chatwoot, Anthropic y OpenAI | Las de MAU | Propias. El script rechaza las de MAU |
-| Redis, Qdrant y MinIO | | Compartidas: mismo servidor, otras claves |
+| Credenciales de Postgres, Chatwoot y Anthropic | Las de MAU | Propias. El script rechaza las de MAU |
+| Redis | | Compartido: mismo servidor, otras claves |
 
-El agente usa el mismo modelo que el de MAU (Claude Haiku 4.5). Guarda en `leads_dataset` solo lo que sabe en el turno: contacto, tipo de cliente (en `segmento`, con los mismos valores que el extractor del dashboard), si quedó calificado, el anuncio de origen (UTM), el siguiente paso cuando manda la agenda, el motivo urgente (`prioridad_motivo`), la hora del mensaje (`ultimo_mensaje_lead_at`) y si el cliente pidió que no le escriban (`opt_out`). La calificación fina la llena el dashboard al leer la conversación. El aviso urgente sale una vez por motivo: repetirlo en otro turno no manda otro correo.
+La base de conocimiento de Crece es corta, así que va entera en el prompt, en la sección «INFORMACIÓN DE Crece Group», en vez de buscarse en Qdrant como la de MAU. Así el agente no necesita herramientas ni una clave de OpenAI, y no hace una segunda llamada al modelo para buscar. A cambio, el prompt se manda en cada turno: el script corta si `n8n/crece/kb/` pasa de 30.000 caracteres (`TOPE_KB`, unos 8.000 tokens). Cambiar la base es como cambiar el prompt: volver a armar e importar el flujo.
+
+El agente usa el mismo modelo que el de MAU (Claude Haiku 4.5), sin temperatura ni thinking en sus opciones: el script lo revisa, porque Claude Haiku 5.5 rechaza esas opciones, y así pasar a ese modelo es cambiar solo el id. Guarda en `leads_dataset` solo lo que sabe en el turno: contacto, tipo de cliente (en `segmento`, con los mismos valores que el extractor del dashboard), si quedó calificado, el anuncio de origen (UTM), el siguiente paso cuando manda la agenda, el motivo urgente (`prioridad_motivo`), la hora del mensaje (`ultimo_mensaje_lead_at`) y si el cliente pidió que no le escriban (`opt_out`). La calificación fina la llena el dashboard al leer la conversación. El aviso urgente sale una vez por motivo: repetirlo en otro turno no manda otro correo.
 
 ### El seguimiento automático
 
@@ -184,25 +185,23 @@ Los textos no llevan el enlace de la agenda: si el cliente dice que sí, el agen
 
 ### Armar e importar
 
-1. **Credenciales en n8n.** Crear cuatro credenciales y anotar sus ids, que salen en la URL de cada una:
+1. **Credenciales en n8n.** Crear tres credenciales y anotar sus ids, que salen en la URL de cada una:
    - `Postgres Crece`: host `postgres`, base `crece`, usuario `crece`.
    - `Chatwoot Crece`: Header Auth, con nombre `api_access_token` y como valor el Access Token del administrador de la cuenta de Crece.
    - `Anthropic Crece`: la clave de Crece, o una cuenta aparte con tope de gasto. Nunca la de MAU.
-   - `OpenAI Crece`: para los embeddings de la base de conocimiento. El dashboard no la usa, pero el agente sí.
 2. **Armar el flujo**, desde la raíz del repo, con `contatech-aegis` al lado:
 
    ```
    python n8n/crece/build_flujo.py --cuenta <id> --bandeja <id> --cred-postgres <id> \
-       --cred-chatwoot <id> --cred-anthropic <id> --cred-openai <id> [--agenda <enlace>]
+       --cred-chatwoot <id> --cred-anthropic <id> [--agenda <enlace>]
    ```
 
-   Escribe los dos flujos, `n8n/crece/salida/AI Sales Agent Crece.json` y `n8n/crece/salida/Seguimiento Crece.json`, y la base de conocimiento en `n8n/crece/salida/kb/`. La carpeta `salida/` no se versiona. Sin argumentos arma borradores marcados `(BORRADOR)`: sirven para revisarlos, pero sin la cuenta o la bandeja los dos flujos cortan con un error. La cuenta no tiene valor por defecto.
-3. **Base de conocimiento.** Subir los archivos de `salida/kb/` a MinIO, bucket `knowledge-base`, carpeta `crece/`.
-4. **Importar.** En n8n, crear un flujo nuevo por cada JSON e importarlo con «Import from File». Nunca importarlos sobre los de MAU. Entran apagados, con los nombres `AI Sales Agent — Crece Group` y `Seguimiento por WhatsApp — Crece Group`.
-5. **Webhook de Chatwoot.** En la cuenta de Crece, en Settings → Integrations → Webhooks, agregar la URL de n8n con la ruta `/webhook/crece-chatwoot-events` y el evento «Message created». El webhook de MAU queda en la cuenta 1, como está.
-6. **Encender y cargar la base de conocimiento.** El dashboard de Crece, en esta versión, tiene que haber arrancado al menos una vez antes: es el que crea la tabla `leads_dataset` en la base `crece` y sus columnas, también las del seguimiento. Sin ellas, el guardado del lead falla y la ejecución queda en error, aunque el cliente igual recibe la respuesta. Encender el flujo del agente y llamar una vez a `/webhook/crece-minio-doc-injector` (GET). La primera carga crea la colección. Después se recarga sola cada medianoche.
-7. **Probar** con un número de prueba (`TEST_LEADS` en `.env.crece`) antes de prender los anuncios.
-8. **Encender el seguimiento** después de probar el agente. A los números de `TEST_LEADS` no les escribe: para probarlo hace falta un número del equipo que no esté en esa lista.
+   Escribe los dos flujos, `n8n/crece/salida/AI Sales Agent Crece.json` y `n8n/crece/salida/Seguimiento Crece.json`, con la base de conocimiento de `n8n/crece/kb/` dentro del prompt del agente. La carpeta `salida/` no se versiona. Sin argumentos arma borradores marcados `(BORRADOR)`: sirven para revisarlos, pero sin la cuenta o la bandeja los dos flujos cortan con un error. La cuenta no tiene valor por defecto.
+3. **Importar.** En n8n, crear un flujo nuevo por cada JSON e importarlo con «Import from File». Nunca importarlos sobre los de MAU. Entran apagados, con los nombres `AI Sales Agent — Crece Group` y `Seguimiento por WhatsApp — Crece Group`.
+4. **Webhook de Chatwoot.** En la cuenta de Crece, en Settings → Integrations → Webhooks, agregar la URL de n8n con la ruta `/webhook/crece-chatwoot-events` y el evento «Message created». El webhook de MAU queda en la cuenta 1, como está.
+5. **Encender.** El dashboard de Crece, en esta versión, tiene que haber arrancado al menos una vez antes: es el que crea la tabla `leads_dataset` en la base `crece` y sus columnas, también las del seguimiento. Sin ellas, el guardado del lead falla y la ejecución queda en error, aunque el cliente igual recibe la respuesta. Encender el flujo del agente.
+6. **Probar** con un número de prueba (`TEST_LEADS` en `.env.crece`) antes de prender los anuncios.
+7. **Encender el seguimiento** después de probar el agente. A los números de `TEST_LEADS` no les escribe: para probarlo hace falta un número del equipo que no esté en esa lista.
 
 Publicar o encender un flujo en esta instalación pide reiniciar n8n (`docker restart n8n`). Eso corta el bot de MAU mientras n8n vuelve a levantar, así que se hace en una hora de poco tráfico, con los dos flujos de Crece en el mismo reinicio.
 
