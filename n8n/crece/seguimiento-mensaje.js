@@ -59,9 +59,14 @@ const conv = quietas[0] || null;
 const conversationId = conv ? conv.id : null;
 const send = !!conversationId && paso < MENSAJES.length;
 
-// Habia una conversacion apta y solo la descarto el 131047: 'Mark Window Closed' saca al lead de la
-// cola hasta que vuelva a escribir. Con la ventana cerrada solo se le puede escribir con plantilla.
+// Habia una conversacion apta y solo la descarto el 131047. Con la ventana cerrada solo se le puede
+// escribir con plantilla.
 const windowClosed = sinAgente.length > 0 && enVentana.length === 0;
+// Lo que no se arregla solo en la proxima corrida saca al lead de la cola hasta que vuelva a escribir
+// ('Mark Window Closed'): sin conversacion abierta, fuera de ventana, con una persona asignada o con
+// el 131047. Si se quedara, ocuparia uno de los 25 lugares de 'Find Cold Leads' hasta por 22 h, y
+// con 25 asi no le llegaria nada a nadie. Lo unico pasajero es que alguien haya escrito hace poco.
+const sacarDeLaCola = enVentana.length === 0;
 
 let reason = 'ok';
 if (conversaciones.length === 0)      reason = 'el contacto no tiene conversaciones';
@@ -80,6 +85,7 @@ return { json: {
   nextStep: paso + 1,
   send,
   windowClosed,
+  sacarDeLaCola,
   reason,
   convCount: conversaciones.length
 } };

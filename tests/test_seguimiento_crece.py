@@ -214,7 +214,8 @@ def _decidir(seguimiento, tmp_path, convs, paso=0, leads=None):
 def test_manda_el_mensaje_del_paso(seguimiento, tmp_path):
     [r] = _decidir(seguimiento, tmp_path, [[_conv(70, bandeja=1), _conv(71)]])
     assert r["send"] is True and r["conversationId"] == 71 and r["content"] == MENSAJES[0]
-    assert r["nextStep"] == 1 and r["windowClosed"] is False and r["reason"] == "ok"
+    assert r["nextStep"] == 1 and r["windowClosed"] is False and r["sacarDeLaCola"] is False
+    assert r["reason"] == "ok"
     [r] = _decidir(seguimiento, tmp_path, [[_conv()]], paso=len(MENSAJES) - 1)
     assert r["send"] is True and r["content"] == MENSAJES[-1]
     [r] = _decidir(seguimiento, tmp_path, [[_conv()]], paso=len(MENSAJES))
@@ -222,16 +223,26 @@ def test_manda_el_mensaje_del_paso(seguimiento, tmp_path):
 
 
 @con_node
-@pytest.mark.parametrize("conv,razon", [
-    (_conv(bandeja=1), "ninguna conversacion abierta en la bandeja 7"),
-    (_conv(status="resolved"), "ninguna conversacion abierta en la bandeja 7"),
-    (_conv(can_reply=False), "fuera de la ventana de 24 h (can_reply=false)"),
-    (_conv(meta={"assignee": {"id": 3}}), "tiene una persona asignada en Chatwoot"),
-    (_conv(hace_h=1), f"alguien escribio hace menos de {ESPERA} h"),
+@pytest.mark.parametrize("convs,razon,sacar", [
+    ([], "el contacto no tiene conversaciones", True),
+    ([_conv(bandeja=1)], "ninguna conversacion abierta en la bandeja 7", True),
+    ([_conv(status="resolved")], "ninguna conversacion abierta en la bandeja 7", True),
+    ([_conv(can_reply=False)], "fuera de la ventana de 24 h (can_reply=false)", True),
+    ([_conv(meta={"assignee": {"id": 3}})], "tiene una persona asignada en Chatwoot", True),
+    # Lo unico pasajero: se vuelve a mirar en la proxima corrida.
+    ([_conv(hace_h=1)], f"alguien escribio hace menos de {ESPERA} h", False),
 ])
-def test_no_manda(seguimiento, tmp_path, conv, razon):
-    [r] = _decidir(seguimiento, tmp_path, [[conv]])
+def test_no_manda(seguimiento, tmp_path, convs, razon, sacar):
+    """Lo que no se arregla solo sale de la cola: si no, ocuparia uno de los 25 lugares."""
+    [r] = _decidir(seguimiento, tmp_path, [convs])
     assert r["send"] is False and r["windowClosed"] is False and r["reason"] == razon
+    assert r["sacarDeLaCola"] is sacar
+
+
+def test_la_cola_saca_lo_que_no_se_puede_seguir(seguimiento):
+    cond = _nodo(seguimiento[0], "Window Closed?")["parameters"]["conditions"]["conditions"]
+    assert [c["leftValue"] for c in cond] == ["={{ $json.sacarDeLaCola }}"]
+    assert ("Window Closed?", 0, "Mark Window Closed") in b.CONEXIONES_SEGUIMIENTO
 
 
 @con_node
@@ -241,7 +252,8 @@ def test_ventana_cerrada_en_meta(seguimiento, tmp_path):
         conv = _conv()
         conv["messages"][0]["content_attributes"] = attrs
         [r] = _decidir(seguimiento, tmp_path, [[conv]])
-        assert r["send"] is False and r["windowClosed"] is True and r["leadId"] == "51911222333"
+        assert r["send"] is False and r["windowClosed"] is True and r["sacarDeLaCola"] is True
+        assert r["leadId"] == "51911222333"
 
 
 @con_node

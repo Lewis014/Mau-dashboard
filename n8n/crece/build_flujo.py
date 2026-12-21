@@ -262,9 +262,11 @@ UPDATE leads_dataset
 RETURNING lead_id, $3::bigint AS conversation_id, $4::text AS content"""
 PARAMS_MARCAR = "={{ [$json.leadId, $json.nextStep, $json.conversationId, $json.content] }}"
 
-SQL_VENTANA = """-- Saca al lead de la cola del seguimiento: Meta rechazo el ultimo envio con 131047. Vuelve solo si
--- el cliente escribe de nuevo (su ultimo_mensaje_lead_at pasa a window_closed_at).
+SQL_VENTANA = """-- Saca al lead de la cola del seguimiento: Meta rechazo el ultimo envio con 131047, o su conversacion
+-- no admite el seguimiento (cerrada, fuera de ventana o con una persona asignada). Vuelve solo si el
+-- cliente escribe de nuevo (su ultimo_mensaje_lead_at pasa a window_closed_at).
 UPDATE leads_dataset SET window_closed_at = NOW() WHERE lead_id = $1"""
+SACAR = "={{ $json.sacarDeLaCola }}"
 
 NOTA_SEGUIMIENTO = (f"## Seguimiento de {PERFIL.MARCA['nombre']}\nLo arma `n8n/crece/build_flujo.py`, junto con "
                     "el agente. Los textos, la espera y el horario estan en app/perfiles/crece.py. No se "
@@ -676,6 +678,13 @@ def construir_seguimiento(a, v4: dict, base: dict) -> tuple[dict, list[str]]:
     if P("Mark Window Closed")["options"].get("queryReplacement") != "={{ [$json.leadId] }}":
         raise SystemExit("Mark Window Closed: cambiaron sus parametros en el seguimiento de MAU")
     P("Mark Window Closed")["query"] = SQL_VENTANA
+    # No solo el 131047: todo lo que no se arregla solo sale de la cola (seguimiento-mensaje.js).
+    cond = P("Window Closed?")["conditions"]["conditions"]
+    if [c["leftValue"] for c in cond] != ["={{ $json.windowClosed }}"]:
+        raise SystemExit("Window Closed?: cambio la condicion en el seguimiento de MAU")
+    cond[0]["leftValue"] = SACAR
+    N["Window Closed?"]["notes"] = ("Saca de la cola, hasta que el cliente vuelva a escribir, al lead que no "
+                                    "se puede seguir: si se quedara, ocuparia un lugar de los 25 por hasta 22 h.")
 
     # Se manda despues de marcar: los datos llegan en la fila que devuelve la marca.
     envio = N["Send Follow-up"]
@@ -866,6 +875,8 @@ def revisar_seguimiento(wf: dict, v4: dict, base: dict) -> list[str]:
         errores.append("Find Cold Leads: el tope no es la cantidad de textos")
     if N["Build Follow-up"]["parameters"].get("mode") != "runOnceForEachItem":
         errores.append("Build Follow-up: tiene que correr por item")
+    if [c["leftValue"] for c in N["Window Closed?"]["parameters"]["conditions"]["conditions"]] != [SACAR]:
+        errores.append("Window Closed?: tiene que sacar de la cola todo lo que no se puede seguir")
     return errores
 
 

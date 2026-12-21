@@ -146,7 +146,7 @@ Corre cada 20 minutos dentro del horario:
 - **A quién no.** Al lead calificado o de prueba, al que pidió una persona o una reunión o es prioritario (`prioridad_motivo`), y al que pidió que no le escriban o dijo que no le interesa. El agente marca esto último con `no_contactar`, y el dashboard lo muestra como «No escribir». Tampoco al lead que ya tiene rastro del equipo (la misma regla de «Lead sin atender»), ni al que tiene una persona asignada en Chatwoot.
 - **Sin interrumpir.** Si alguien escribió en la conversación en las últimas `SEGUIMIENTO_ESPERA_HORAS`, por ejemplo un vendedor desde Chatwoot sin asignársela, espera.
 - **Una sola vez.** Marca el paso antes de mandar el mensaje: si dos corridas se cruzan o Chatwoot falla, el cliente no recibe el mismo texto dos veces. A cambio, un envío que falla no se reintenta.
-- **Ventana cerrada.** Si Meta rechaza un envío porque la ventana ya cerró (error 131047), el lead sale de la cola hasta que vuelva a escribir.
+- **Fuera de la cola.** El lead que no se puede seguir sale de la cola hasta que vuelva a escribir: sin conversación abierta, con una persona asignada en Chatwoot, fuera de ventana según Chatwoot, o porque Meta rechazó un envío con la ventana ya cerrada (error 131047). Si se quedara, ocuparía uno de los 25 lugares de cada corrida durante horas. Lo único que se vuelve a mirar en la corrida siguiente es que alguien haya escrito hace poco.
 
 Los textos no llevan el enlace de la agenda: si el cliente dice que sí, el agente se lo manda, y así queda el siguiente paso «Confirmar la reunión». El seguimiento no queda en la memoria del agente, así que el agente lo recibe en el contexto del lead cuando el cliente responde.
 
