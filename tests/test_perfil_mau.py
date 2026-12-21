@@ -68,6 +68,14 @@ def test_mau_usa_todas_las_funciones():
     assert main.REPARTO_VENDEDORES == ["alyssa", "diego"]
 
 
+def test_mau_conserva_su_cuenta_y_bandeja_de_chatwoot():
+    if os.getenv("CHATWOOT_ACCOUNT_ID") or os.getenv("CHATWOOT_INBOX_ID"):
+        return  # el entorno las fija; aqui solo se prueba el valor por defecto
+    assert (backfill.CHATWOOT_ACCOUNT, backfill.CHATWOOT_INBOX) == ("1", 1)
+    assert "CHATWOOT_ACCOUNT_ID" not in backfill.CHATWOOT_FALTA
+    assert "CHATWOOT_INBOX_ID" not in backfill.CHATWOOT_FALTA
+
+
 def test_index_html_lleva_la_marca_y_el_perfil():
     html = main.index_html()
     assert "<title>MAU — Leads Dashboard</title>" in html

@@ -205,6 +205,10 @@ ETIQUETA_LISTA = "Módulos de interés"
 
 # ── Extraccion (app/backfill.py) ─────────────────────────────────────────────
 
+# Cuenta y bandeja de WhatsApp de MAU en Chatwoot: las primeras de la instalacion. Los ids de
+# bandeja son de toda la instalacion, asi que ningun otro perfil puede heredar estos.
+CHATWOOT_POR_DEFECTO = {"cuenta": "1", "bandeja": 1}
+
 SESSION_PREFIX = "sales-bot-"
 TEST_LEADS = {"51934226756"}          # primer lead capturado (Douglas / correo de Piero)
 

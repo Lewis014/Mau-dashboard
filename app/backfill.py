@@ -29,7 +29,7 @@ Env relevante:
     ANTHROPIC_API_KEY                            -> extraccion
     EXTRACT_MODEL (default claude-sonnet-4-6)    -> modelo del extractor
     CHATWOOT_HOST (default http://chatwoot_web:3000)
-    CHATWOOT_ACCOUNT_ID (default 1), CHATWOOT_INBOX_ID (default 1)
+    CHATWOOT_ACCOUNT_ID, CHATWOOT_INBOX_ID      -> el perfil MAU trae 1 y 1; los demas, ninguno
     CHATWOOT_API_TOKEN                           -> token de acceso a la API de Chatwoot
     CHATWOOT_BOT_AGENT_ID (opcional)             -> sender.id del bot; si no, se auto-detecta
 """
@@ -60,10 +60,19 @@ SUBSTANTIVE_MIN_CHARS = 15            # un turno humano "cuenta" si supera esto
 EXTRACT_MODEL = os.getenv("EXTRACT_MODEL") or "claude-sonnet-4-6"
 
 CHATWOOT_HOST = os.getenv("CHATWOOT_HOST", "http://chatwoot_web:3000")
-# En blanco = sin definir (un env_file pasa «VAR=» como cadena vacia).
-CHATWOOT_ACCOUNT = os.getenv("CHATWOOT_ACCOUNT_ID") or "1"
-CHATWOOT_INBOX = int(os.getenv("CHATWOOT_INBOX_ID") or "1")
+# En blanco = sin definir (un env_file pasa «VAR=» como cadena vacia). Solo el perfil de MAU
+# trae cuenta y bandeja por defecto: los ids de bandeja son de toda la instalacion de Chatwoot,
+# no de cada cuenta, asi que la bandeja de otra cuenta nunca es la 1. Heredarla no daria error:
+# la pasada leeria cero conversaciones y el dashboard se quedaria vacio sin decir por que.
+_CW_DEFECTO = getattr(PERFIL, "CHATWOOT_POR_DEFECTO", {})
+CHATWOOT_ACCOUNT = os.getenv("CHATWOOT_ACCOUNT_ID") or _CW_DEFECTO.get("cuenta", "")
+_CW_BANDEJA = os.getenv("CHATWOOT_INBOX_ID") or _CW_DEFECTO.get("bandeja")
+CHATWOOT_INBOX: Optional[int] = int(_CW_BANDEJA) if _CW_BANDEJA else None
 CHATWOOT_TOKEN = os.getenv("CHATWOOT_API_TOKEN", "")
+# Lo que falta para poder leer Chatwoot, por nombre de variable. Vacio = listo.
+CHATWOOT_FALTA = [var for var, valor in (("CHATWOOT_API_TOKEN", CHATWOOT_TOKEN),
+                                         ("CHATWOOT_ACCOUNT_ID", CHATWOOT_ACCOUNT),
+                                         ("CHATWOOT_INBOX_ID", CHATWOOT_INBOX)) if not valor]
 
 # Lo que depende del negocio vive en el perfil (app/perfiles/<PERFIL>.py): que le dice el
 # prompt al modelo, que campos extrae y como se guardan. Ver app/perfiles/mau.py.
@@ -430,8 +439,8 @@ async def process_one(args, conn, client, lead_id, transcript, total, substantiv
 # ── Orquestacion por fuente ──────────────────────────────────────────────────
 
 async def run_chatwoot(args, conn, client, c) -> None:
-    if not CHATWOOT_TOKEN:
-        raise SystemExit("Falta CHATWOOT_API_TOKEN en el entorno.")
+    if CHATWOOT_FALTA:
+        raise SystemExit(f"Falta {', '.join(CHATWOOT_FALTA)} en el entorno.")
     convs = [cv for cv in cw_list_conversations() if cv.get("inbox_id") == CHATWOOT_INBOX]
 
     # Ultima vez que se movio ALGO en el inbox. Sale de la lista que ya se acaba de traer, sin
@@ -615,7 +624,7 @@ async def actualizar_transcripts_recientes() -> dict:
     )
     r = {"leads": 0, "actualizados": 0, "errores": 0}
     try:
-        if not CHATWOOT_TOKEN:
+        if CHATWOOT_FALTA:
             return r
         env_bot = os.getenv("CHATWOOT_BOT_AGENT_ID")
         bot_id = int(env_bot) if env_bot else _bot_id_detectado

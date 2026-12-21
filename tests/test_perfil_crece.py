@@ -60,6 +60,7 @@ r["candidatos_orden"] = [x["lead_id"] for x in reparto.serpiente(
     ["ana", "beto"], por_score=FUNCIONES["puntaje"])["asignaciones"]]
 from app import correo
 r["chatwoot"] = [backfill.CHATWOOT_ACCOUNT, backfill.CHATWOOT_INBOX]
+r["chatwoot_falta"] = backfill.CHATWOOT_FALTA
 r["remitente"] = correo.MAIL_FROM_NAME
 r["modelo"] = backfill.EXTRACT_MODEL
 r["csv"] = [col for _c, col, _f in main.EXPORT_COLUMNAS]
@@ -75,7 +76,8 @@ print(json.dumps(r, ensure_ascii=False, default=str))
 def _revisar(env_extra: dict) -> dict:
     # PYTHONIOENCODING: en Windows el hijo escribiria en cp1252 y la salida no se leeria.
     env = dict(os.environ, PERFIL="crece", PYTHONIOENCODING="utf-8")
-    for k in ("REPARTO_VENDEDORES", "ALERTAS_URGENTES_DUENO", "ALERTAS_CAMPANA_DUENO", "TEST_LEADS"):
+    for k in ("REPARTO_VENDEDORES", "ALERTAS_URGENTES_DUENO", "ALERTAS_CAMPANA_DUENO", "TEST_LEADS",
+              "CHATWOOT_API_TOKEN", "CHATWOOT_ACCOUNT_ID", "CHATWOOT_INBOX_ID"):
         env.pop(k, None)
     env.update(env_extra)
     p = subprocess.run([sys.executable, "-c", REVISION], cwd=RAIZ, env=env,
@@ -118,9 +120,17 @@ def test_variables_en_blanco_cuentan_como_sin_definir():
     r = _revisar({"RESPONSABLES": "ana,beto", "REPARTO_VENDEDORES": "", "CHATWOOT_INBOX_ID": "",
                   "CHATWOOT_ACCOUNT_ID": "", "REPARTO_CAPACIDAD": "", "SYNC_PLANES_HORA": "",
                   "ALERTAS_FUENTE_HORAS": "", "MAIL_PORT": "", "MAIL_FROM_NAME": "",
-                  "EXTRACT_MODEL": ""})
+                  "EXTRACT_MODEL": "", "CHATWOOT_API_TOKEN": "x"})
     assert r["vendedores"] == ["ana", "beto"]
-    assert r["chatwoot"] == ["1", 1]
+    # Crece no hereda la cuenta ni la bandeja de MAU: quedan sin definir y se avisa.
+    assert r["chatwoot"] == ["", None]
+    assert r["chatwoot_falta"] == ["CHATWOOT_ACCOUNT_ID", "CHATWOOT_INBOX_ID"]
+
+
+def test_crece_lee_la_bandeja_que_se_le_da():
+    r = _revisar({"CHATWOOT_API_TOKEN": "x", "CHATWOOT_ACCOUNT_ID": "2", "CHATWOOT_INBOX_ID": "7"})
+    assert r["chatwoot"] == ["2", 7]
+    assert r["chatwoot_falta"] == []
     assert r["remitente"] == "Crece Group"
     assert r["modelo"] == "claude-sonnet-4-6"
 

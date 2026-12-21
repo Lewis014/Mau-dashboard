@@ -309,7 +309,11 @@ async def _tareas_diarias():
         await asyncio.sleep(_segundos_hasta(SYNC_PLANES_HORA))
 
         # Sin ANTHROPIC_API_KEY no hay extraccion posible; se salta en vez de fallar 583 veces.
-        if os.getenv("ANTHROPIC_API_KEY"):
+        # Sin Chatwoot configurado tampoco, y aqui hay que mirarlo antes: el backfill lo corta
+        # con SystemExit, que no es Exception y tumbaria la app (ver _chatwoot_falta).
+        if os.getenv("ANTHROPIC_API_KEY") and (falta := _chatwoot_falta()):
+            print(f"[backfill] se salta: falta {', '.join(falta)}", flush=True)
+        elif os.getenv("ANTHROPIC_API_KEY"):
             try:
                 r = await correr_backfill_una_vez("diaria")
                 print(f"[backfill] nuevos/cambiados={r['nuevos']} sin-cambios={r['sin_cambios']} "
@@ -394,7 +398,7 @@ async def _tareas_frecuentes():
         except Exception as e:  # noqa: BLE001 — columna aun sin crear, SMTP caido...
             print(f"[urgentes] fallo: {e}", flush=True)
 
-        if vuelta % 6 == 0 and CHATWOOT_API_TOKEN_DISPONIBLE:
+        if vuelta % 6 == 0 and not _chatwoot_falta():
             try:
                 t = await _en_hilo(actualizar_transcripts_recientes)
                 if t["actualizados"] or t["errores"]:
@@ -405,7 +409,16 @@ async def _tareas_frecuentes():
                 print(f"[transcripts-recientes] fallo: {e}", flush=True)
 
 
-CHATWOOT_API_TOKEN_DISPONIBLE = bool(os.getenv("CHATWOOT_API_TOKEN"))
+def _chatwoot_falta() -> list[str]:
+    """Las variables de Chatwoot que faltan; vacia si se puede leer.
+
+    Se mira ANTES de llamar al backfill, no dentro: el backfill es tambien un script de consola y
+    corta con SystemExit, que no hereda de Exception. Lanzado desde la pasada diaria o el boton,
+    se colaria por sus `except Exception` hasta el bucle de la app y la tiraria entera.
+    """
+    from app.backfill import CHATWOOT_FALTA
+
+    return CHATWOOT_FALTA
 
 
 def primary_outcome(tags: list[str]) -> str:
@@ -979,7 +992,10 @@ async def lifespan(app: FastAPI):
     # De donde lee las conversaciones. Dicho al arrancar porque una cuenta o bandeja
     # equivocada no da error: solo trae cero conversaciones.
     from app.backfill import CHATWOOT_ACCOUNT, CHATWOOT_INBOX
-    print(f"[chatwoot] cuenta {CHATWOOT_ACCOUNT}, bandeja {CHATWOOT_INBOX}", flush=True)
+    if falta := _chatwoot_falta():
+        print(f"[chatwoot] sin leer conversaciones: falta {', '.join(falta)}", flush=True)
+    else:
+        print(f"[chatwoot] cuenta {CHATWOOT_ACCOUNT}, bandeja {CHATWOOT_INBOX}", flush=True)
 
     yield
 
@@ -1878,6 +1894,9 @@ async def backfill_ahora(_=Depends(check_auth)):
     """
     if not os.getenv("ANTHROPIC_API_KEY"):
         raise HTTPException(status_code=503, detail="Falta ANTHROPIC_API_KEY: no hay extraccion posible")
+    if falta := _chatwoot_falta():
+        raise HTTPException(status_code=503,
+                            detail=f"Falta {', '.join(falta)}: no se pueden leer las conversaciones")
     # Reservar ANTES de crear la tarea: asi la respuesta ya sale diciendo «corriendo» y el
     # dashboard no puede sondear el estado antes de que la pasada se haya marcado.
     if not _marcar_backfill_iniciado("manual"):

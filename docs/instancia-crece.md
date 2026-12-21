@@ -53,7 +53,10 @@ En el super admin de Chatwoot:
 Sus números van en `.env.crece`:
 
 - `CHATWOOT_ACCOUNT_ID`: el id de la cuenta.
-- `CHATWOOT_INBOX_ID`: el id de la bandeja.
+- `CHATWOOT_INBOX_ID`: el id de la bandeja, que sale de su URL
+  (`…/accounts/<cuenta>/settings/inboxes/<id>`). No es la 1 aunque sea la primera bandeja de
+  la cuenta: los ids de bandeja son de toda la instalación, y la 1 es la de MAU. Si falta, el
+  dashboard arranca igual y lo avisa en el log (`[chatwoot] sin leer conversaciones: falta …`).
 - `CHATWOOT_API_TOKEN`: el Access Token del administrador.
 
 ### 3. Variables
