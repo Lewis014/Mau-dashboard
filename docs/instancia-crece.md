@@ -46,19 +46,21 @@ sudo -u contatech-aegis git -C /home/contatech-aegis/Mau-dashboard worktree add 
 
 ### 1. La base
 
-Se corre en el Postgres del stack contatech-aegis, como su usuario dueño (el `POSTGRES_USER` del stack):
+Como `contatech-aegis`, que está en el grupo `docker` y no necesita `sudo`, desde el checkout de Crece. Crea el rol y la base en el Postgres del stack, con una clave al azar que va directo a `DB_PASSWORD` de `.env.crece`, sin mostrarse ni quedar en el historial:
 
 ```
-sudo docker exec -it postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres'
-```
-
-```sql
-CREATE ROLE crece LOGIN;
-\password crece
+cd /home/contatech-aegis/Mau-dashboard-crece
+cp -n .env.crece.example .env.crece && chmod 600 .env.crece
+PW=$(openssl rand -hex 24)
+docker exec -i postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1' <<SQL
+CREATE ROLE crece LOGIN PASSWORD '$PW';
 CREATE DATABASE crece OWNER crece;
+SQL
+sed -i "s/^DB_PASSWORD=.*/DB_PASSWORD=$PW/" .env.crece
+unset PW
 ```
 
-`\password` pide la clave sin mostrarla y no la deja en el historial. La misma clave va en `DB_PASSWORD` de `.env.crece` y en la credencial `Postgres Crece` de n8n.
+No escribirlo a mano dentro de `psql` con `\password`: si se pegan varias líneas juntas, `\password` se queda con la siguiente como argumentos y la base no se crea. La misma clave va después en la credencial `Postgres Crece` de n8n (`grep ^DB_PASSWORD .env.crece`).
 
 El usuario `crece` puede conectarse a la base `n8n`, porque Postgres da CONNECT a todos por defecto. Pero no puede leer sus tablas, porque son del usuario de n8n. La tabla `leads_dataset` de Crece la crea el dashboard al arrancar.
 
@@ -82,19 +84,26 @@ Sus números van en `.env.crece`:
 
 En el checkout de Crece en la VM (`/home/contatech-aegis/Mau-dashboard-crece`):
 
-1. Copiar `.env.crece.example` a `.env.crece`.
-2. Dejarlo solo para su dueño (`chmod 600`) y completar los valores. `.env.crece` está en `.gitignore`.
+1. El paso 1 ya creó `.env.crece` (solo para su dueño, con `DB_PASSWORD`). `SECRET_KEY` sale de `openssl rand -hex 32`:
+   `sed -i "s/^SECRET_KEY=.*/SECRET_KEY=$(openssl rand -hex 32)/" .env.crece`.
+2. Completar los demás valores. `.env.crece` está en `.gitignore`.
 
 La clave de Anthropic tiene que ser la de Crece, o una cuenta aparte con tope de gasto. Nunca la de MAU, que alimenta el OCR de producción.
 
 ### 4. Levantar
 
-Con `--project-directory`, porque `soporte01` no puede entrar a la carpeta de contatech-aegis:
+Como `contatech-aegis`, desde el checkout de Crece:
+
+```
+docker compose -p crece-dashboard -f docker-compose.crece.yml up -d --build
+docker logs crece-dashboard --tail 20
+```
+
+Como `soporte01`, con `sudo` y `--project-directory`, porque no puede entrar a la carpeta de contatech-aegis:
 
 ```
 D=/home/contatech-aegis/Mau-dashboard-crece
 sudo docker compose -p crece-dashboard --project-directory $D -f $D/docker-compose.crece.yml up -d --build
-sudo docker logs crece-dashboard --tail 20
 ```
 
 El arranque tiene que decir `perfil crece` y nombrar a los vendedores. El contenedor queda en `127.0.0.1:8001`, con un tope de 384 MB (`mem_limit`): la VM anda justa de memoria, y así un problema del de Crece no se lleva al bot de MAU. Para cambiar el puerto, exportar `CRECE_PUERTO` antes del comando. Se publica con el mismo proxy que el de MAU, en el subdominio que se acuerde con Crece.
