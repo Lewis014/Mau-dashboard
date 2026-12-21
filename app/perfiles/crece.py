@@ -252,8 +252,10 @@ FEATURE_COLS = [
 COLUMNAS_LISTA = ("modulos_interes",)
 
 # Las que la tabla no trae. quien_lleva, meses_atrasado, facturacion_anual y comprobantes_mes
-# ya las agrega el arranque (columnas de la campaña de MAU) y se reusan.
-COLUMNAS_PROPIAS = ("regimen text", "trabajadores integer", "ciudad text")
+# ya las agrega el arranque (columnas de la campaña de MAU) y se reusan. utm_source y utm_campaign
+# las escribe el flujo n8n de Crece (n8n/crece/build_flujo.py), de los datos del anuncio en Chatwoot.
+COLUMNAS_PROPIAS = ("regimen text", "trabajadores integer", "ciudad text",
+                    "utm_source text default 'organic'", "utm_campaign text default ''")
 
 UPSERT_SQL = """
 INSERT INTO leads_dataset (

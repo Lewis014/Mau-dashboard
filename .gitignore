@@ -11,3 +11,8 @@ __pycache__/
 /mau-mcp
 # Variables de la instancia de Crece (docker-compose.crece.yml): llevan claves.
 .env.crece
+# Fuentes del flujo n8n de Crece: el prompt y la base de conocimiento del agente.
+!n8n/crece/*.md
+!n8n/crece/kb/*.md
+# Lo que arma n8n/crece/build_flujo.py: se regenera y lleva los ids de las credenciales.
+n8n/crece/salida/

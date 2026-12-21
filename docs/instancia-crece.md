@@ -21,8 +21,9 @@ El perfil de Crece usa ejemplos (marcados `EJEMPLO`) donde falta la información
 | Calificación (`EXTRACT_TOOL`) | RUC, régimen, facturación, trabajadores, comprobantes, quién lleva la contabilidad, atraso, ciudad | Sus preguntas. Cada pregunta nueva va en `EXTRACT_TOOL`, `FEATURE_COLS`, `UPSERT_SQL`, `upsert_args` y, si es una columna nueva, en `COLUMNAS_PROPIAS` |
 | Motivos urgentes (`MOTIVOS_URGENTES`) | pide_persona, pide_reunion, lead_prioritario | Qué hace urgente a un lead. Los escribe el flujo n8n en `prioridad_motivo`. |
 | Agenda | `CRECE_AGENDA_URL` | El enlace |
+| Prompt y base de conocimiento del agente | `n8n/crece/system-prompt.md` y `n8n/crece/kb/` | Cómo se presenta, sus servicios, requisitos y preguntas frecuentes |
 
-Las pruebas `tests/test_perfil_crece.py` comprueban el perfil y tienen que seguir pasando después de cada cambio:
+Las pruebas `tests/test_perfil_crece.py` comprueban el perfil, y `tests/test_flujo_crece.py` el flujo n8n. Tienen que seguir pasando después de cada cambio:
 
 ```
 python -m pytest tests
@@ -92,16 +93,50 @@ Una instancia que no se reconstruye sigue con el código viejo.
 
 ## El flujo n8n de Crece
 
-Es un flujo aparte del «AI Sales Agent V4» de MAU, sin HubSpot, Telegram ni el router PBF.
+Es un flujo aparte del «AI Sales Agent V4» de MAU, sin HubSpot, Telegram, el router PBF ni la búsqueda de soporte de la plataforma. No se edita a mano en n8n: lo arma `n8n/crece/build_flujo.py` a partir del V4 ya construido (`contatech-aegis/AI Sales Agent V4.json`), que lee sin modificarlo. Lo propio de Crece sale de `app/perfiles/crece.py`: el prefijo de la memoria, los motivos urgentes, los servicios, la marca y la agenda.
 
-Para no pisar a MAU, el flujo de Crece usa sus propias claves:
+El script se detiene si el V4 cambió (un nodo nuevo o uno que ya no está) y revisa el resultado antes de escribirlo: que no quede nada de MAU, que todas las conexiones y referencias entre nodos existan y que todo nodo se alcance desde un disparador.
+
+Para no pisar a MAU, el flujo de Crece usa lo suyo:
 
 | Pieza | MAU | Crece |
 |---|---|---|
-| Memoria del agente | `sales-bot-<tel>` en la base `n8n` | `crece-bot-<tel>`, en la base `crece` |
-| Buffer en Redis | `buffer:<tel>`, `last_ts:<tel>` | Con prefijo `crece:` |
-| Base de conocimiento en Qdrant | `knowledge_base` | Colección propia. El inyector de MAU vacía `knowledge_base` entera. |
-| Chatwoot | `accounts/1` | La cuenta de Crece |
-| Leads | `leads_dataset` de la base `n8n` | `leads_dataset` de la base `crece`, con una credencial de Postgres propia |
+| Flujo en n8n | `AI Sales Agent V4`, id `5F4fSXsXg9mCTH55` | `AI Sales Agent — Crece Group`, otro id; se importa apagado |
+| Webhook de Chatwoot | `/webhook/chatwoot-aisales-events_v3` | `/webhook/crece-chatwoot-events` |
+| Cuenta y bandeja de Chatwoot | Cuenta 1, bandeja 1 | Las de Crece. El flujo descarta cualquier otra |
+| Memoria del agente | `sales-bot-<tel>` en la base `n8n` | `crece-bot-<tel>` en la base `crece` |
+| Buffer en Redis | `ws:buffer:<tel>`, `wb:last_ts:<tel>` | Las mismas, con el prefijo `crece:` |
+| Base de conocimiento | Colección `knowledge_base`, carpeta `commercial/` de MinIO | Colección `crece_knowledge_base`, carpeta `crece/` del mismo bucket |
+| Cargar la base de conocimiento | `/webhook/minio-doc-injector-v2` | `/webhook/crece-minio-doc-injector` |
+| Leads | `leads_dataset` de la base `n8n` | `leads_dataset` de la base `crece` |
+| Credenciales de Postgres, Chatwoot, Anthropic y OpenAI | Las de MAU | Propias. El script rechaza las de MAU |
+| Redis, Qdrant y MinIO | | Compartidas: mismo servidor, otras claves |
 
-Publicar un flujo nuevo pide reiniciar n8n (`docker restart n8n`). Eso corta el bot de MAU mientras n8n vuelve a levantar, así que se hace en una hora de poco tráfico.
+El agente usa el mismo modelo que el de MAU (Claude Haiku 4.5). Guarda en `leads_dataset` solo lo que sabe en el turno: contacto, tipo de cliente, si quedó calificado, el anuncio de origen (UTM), el siguiente paso cuando manda la agenda y el motivo urgente (`prioridad_motivo`). La calificación fina la llena el dashboard al leer la conversación. El aviso urgente sale una vez por motivo: repetirlo en otro turno no manda otro correo.
+
+### Armar e importar
+
+1. **Credenciales en n8n.** Crear cuatro credenciales y anotar sus ids, que salen en la URL de cada una:
+   - `Postgres Crece`: host `postgres`, base `crece`, usuario `crece`.
+   - `Chatwoot Crece`: Header Auth, con nombre `api_access_token` y como valor el Access Token del administrador de la cuenta de Crece.
+   - `Anthropic Crece`: la clave de Crece, o una cuenta aparte con tope de gasto. Nunca la de MAU.
+   - `OpenAI Crece`: para los embeddings de la base de conocimiento. El dashboard no la usa, pero el agente sí.
+2. **Armar el flujo**, desde la raíz del repo, con `contatech-aegis` al lado:
+
+   ```
+   python n8n/crece/build_flujo.py --bandeja <id> --cred-postgres <id> --cred-chatwoot <id> \
+       --cred-anthropic <id> --cred-openai <id> [--cuenta 2] [--agenda <enlace>]
+   ```
+
+   Escribe `n8n/crece/salida/AI Sales Agent Crece.json` y la base de conocimiento en `n8n/crece/salida/kb/`. La carpeta `salida/` no se versiona. Sin argumentos arma un borrador marcado `(BORRADOR)`: sirve para revisarlo, pero sin la bandeja el flujo corta cada mensaje con un error.
+3. **Base de conocimiento.** Subir los archivos de `salida/kb/` a MinIO, bucket `knowledge-base`, carpeta `crece/`.
+4. **Importar.** En n8n, crear un flujo nuevo e importar el JSON con «Import from File». Nunca importarlo sobre el V4. El flujo entra apagado y con el nombre `AI Sales Agent — Crece Group`.
+5. **Webhook de Chatwoot.** En la cuenta de Crece, en Settings → Integrations → Webhooks, agregar la URL de n8n con la ruta `/webhook/crece-chatwoot-events` y el evento «Message created». El webhook de MAU queda en la cuenta 1, como está.
+6. **Encender y cargar la base de conocimiento.** Encender el flujo y llamar una vez a `/webhook/crece-minio-doc-injector` (GET). La primera carga crea la colección. Después se recarga sola cada medianoche.
+7. **Probar** con un número de prueba (`TEST_LEADS` en `.env.crece`) antes de prender los anuncios.
+
+Publicar o encender un flujo en esta instalación pide reiniciar n8n (`docker restart n8n`). Eso corta el bot de MAU mientras n8n vuelve a levantar, así que se hace en una hora de poco tráfico.
+
+### Cuando cambia el V4
+
+El flujo de Crece hereda los arreglos del V4 al volver a armarlo. Si el script se detiene porque el V4 tiene un nodo nuevo, hay que decidir si va a Crece (`SE_QUEDAN`) o no (`SE_VAN`) en `n8n/crece/build_flujo.py`, volver a armar y volver a importar.
