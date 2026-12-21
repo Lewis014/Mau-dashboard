@@ -22,6 +22,7 @@ MARCA = {
     "sub": "Leads · Crece Group",
     "titulo": "Crece Group — Leads",
     "resumen": "Resumen del pipeline de leads de Crece Group.",
+    "remitente": "Crece Group",
     "brief_pie": "Generado automáticamente por el dashboard de leads de Crece Group — uso interno "
                  "del equipo comercial.",
 }
@@ -85,6 +86,43 @@ LINK_TRIAL = ""
 LINK_DEMO = os.getenv("CRECE_AGENDA_URL", "")
 
 ETIQUETA_LISTA = "Servicios de interés"
+
+# Columnas del Excel de leads: (cabecera, columna, formato). Los datos de calificacion van
+# todos, que es para lo que Crece exporta.
+EXPORT_COLUMNAS = [
+    ("telefono",             "lead_id",              "telefono"),
+    ("nombre",               "contact_name",         "texto"),
+    ("empresa",              "company_name",         "texto"),
+    ("correo",               "email",                "texto"),
+    ("ruc",                  "tax_id",               "texto"),
+    ("tipo_cliente",         "segmento",             "texto"),
+    ("regimen",              "regimen",              "texto"),
+    ("facturacion_anual",    "facturacion_anual",    "texto"),
+    ("trabajadores",         "trabajadores",         "texto"),
+    ("comprobantes_mes",     "comprobantes_mes",     "texto"),
+    ("ciudad",               "ciudad",               "texto"),
+    ("rubro",                "industry",             "texto"),
+    ("quien_lleva",          "quien_lleva",          "texto"),
+    ("meses_atrasado",       "meses_atrasado",       "texto"),
+    ("servicios",            "modulos_interes",      "lista"),
+    ("que_necesita",         "dolor_principal",      "texto"),
+    ("objecion",             "objecion",             "texto"),
+    ("urgencia",             "urgencia",             "texto"),
+    ("pidio_reunion",        "pidio_demo",           "si_no"),
+    ("tipo_lead",            "tipo_lead",            "texto"),
+    ("calificado",           "qualified",            "si_no"),
+    ("etapa",                "outcome",              "texto"),
+    ("etiquetas",            "outcome_tags",         "lista"),
+    ("siguiente_paso",       "siguiente_paso",       "texto"),
+    ("siguiente_paso_fecha", "siguiente_paso_fecha", "fecha"),
+    ("anuncio",              "fuente_anuncio",       "texto"),
+    ("canal",                "canal",                "texto"),
+    ("mensajes",             "message_count",        "texto"),
+    ("fecha_captura",        "captured_at",          "fecha_hora_local"),
+    ("prioridad",            "prioridad",            "texto"),
+    ("prioridad_motivo",     "prioridad_motivo",     "texto"),
+    ("no_escribir",          "opt_out",              "si_no"),
+]
 
 
 def ficha_brief(lead: dict) -> dict:

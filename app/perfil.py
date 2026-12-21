@@ -30,7 +30,7 @@ except ModuleNotFoundError as e:
 # Lo que todo perfil debe declarar. Los nombres son los de app/perfiles/mau.py.
 REQUERIDOS = (
     "ID", "MARCA", "FUNCIONES", "ETIQUETAS", "OUTCOME_PRIORITY", "OUTCOME_LEGACY",
-    "MODULOS", "LINK_TRIAL", "LINK_DEMO", "ficha_brief", "CAMPOS_DETALLE",
+    "MODULOS", "LINK_TRIAL", "LINK_DEMO", "ficha_brief", "CAMPOS_DETALLE", "EXPORT_COLUMNAS",
     "SESSION_PREFIX", "TEST_LEADS", "SYSTEM_PROMPT", "EXTRACT_TOOL", "FEATURE_COLS",
     "COLUMNAS_LISTA", "COLUMNAS_PROPIAS", "UPSERT_SQL", "upsert_args",
     "URGENTES_DUENO", "CAMPANA_DUENO", "MOTIVOS_URGENTES", "MOTIVOS_CAMPANA",
@@ -48,6 +48,9 @@ SLUG = re.compile(r"[a-z][a-z0-9_]*")
 # Colores que styles.css sabe pintar (badge-/sel-/dot-<color>). Otro sale sin color.
 COLORES = {"amber", "blue", "brown", "cyan", "gray", "green", "indigo", "orange", "purple",
            "red", "slate", "teal"}
+# Formatos de celda que sabe escribir el CSV (main._csv_valor).
+FORMATOS_CSV = {"telefono", "texto", "si_no", "porcentaje", "lista", "fecha", "fecha_local",
+                "fecha_hora_local"}
 # Identificador SQL simple, para las columnas que un perfil agrega al arrancar.
 COLUMNA_DDL = re.compile(r"[a-z_][a-z0-9_]* [a-z][a-z0-9_ \[\]()']*")
 
@@ -82,6 +85,10 @@ def _validar() -> None:
     if PERFIL.FUNCIONES.get("plan_mau", True) and "free_trial" not in estados:
         raise RuntimeError(f"perfil {PERFIL_ID}: plan_mau escribe free_trial y el grupo "
                            f"estado no la trae")
+    for cab, col, fmt in PERFIL.EXPORT_COLUMNAS:
+        # La columna va tal cual en el SELECT del CSV: solo nombres simples.
+        if not SLUG.fullmatch(col) or fmt not in FORMATOS_CSV or not cab:
+            raise RuntimeError(f"perfil {PERFIL_ID}: columna del CSV no valida {(cab, col, fmt)!r}")
     for ddl in PERFIL.COLUMNAS_PROPIAS:
         if not COLUMNA_DDL.fullmatch(ddl):
             raise RuntimeError(f"perfil {PERFIL_ID}: columna propia no valida {ddl!r}")

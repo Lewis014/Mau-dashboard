@@ -16,15 +16,18 @@ from email.message import EmailMessage
 from email.utils import formataddr
 from typing import Optional
 
+from app.perfil import PERFIL
+
 MAIL_HOST = os.getenv("MAIL_HOST", "").strip()
-MAIL_PORT = int(os.getenv("MAIL_PORT", "465"))
+MAIL_PORT = int(os.getenv("MAIL_PORT") or "465")
 MAIL_USERNAME = os.getenv("MAIL_USERNAME", "").strip()
 MAIL_PASSWORD = os.getenv("MAIL_PASSWORD", "")
 MAIL_ENCRYPTION = os.getenv("MAIL_ENCRYPTION", "ssl").strip().lower()
 # Por defecto se envia desde la propia cuenta autenticada: muchos servidores rechazan un
 # From que no coincida con el usuario, y es un fallo dificil de leer en los logs.
 MAIL_FROM = os.getenv("MAIL_FROM_ADDRESS", "").strip() or MAIL_USERNAME
-MAIL_FROM_NAME = os.getenv("MAIL_FROM_NAME", "MAU · Contatech")
+# El nombre del remitente, por defecto el de la marca de la instancia.
+MAIL_FROM_NAME = os.getenv("MAIL_FROM_NAME") or PERFIL.MARCA.get("remitente", PERFIL.MARCA["nombre"])
 
 TIMEOUT = 30
 

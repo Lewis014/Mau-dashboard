@@ -58,6 +58,11 @@ r["urgente"] = list(alertas._texto_urgente(a))
 r["candidatos_orden"] = [x["lead_id"] for x in reparto.serpiente(
     [{"lead_id": "z", "conversion_prob": None}, {"lead_id": "a", "conversion_prob": None}],
     ["ana", "beto"], por_score=FUNCIONES["puntaje"])["asignaciones"]]
+from app import correo
+r["chatwoot"] = [backfill.CHATWOOT_ACCOUNT, backfill.CHATWOOT_INBOX]
+r["remitente"] = correo.MAIL_FROM_NAME
+r["modelo"] = backfill.EXTRACT_MODEL
+r["csv"] = [col for _c, col, _f in main.EXPORT_COLUMNAS]
 try:
     asyncio.run(estilo_leads.run(None))
     r["estilo"] = "corrio"
@@ -106,3 +111,23 @@ def test_perfil_crece():
 def test_perfil_crece_sin_responsables_arranca():
     r = _revisar({"RESPONSABLES": ""})
     assert r["responsables"] == [] and r["vendedores"] == []
+
+
+def test_variables_en_blanco_cuentan_como_sin_definir():
+    # Asi llegan desde el env_file de docker-compose.crece.yml cuando se dejan vacias.
+    r = _revisar({"RESPONSABLES": "ana,beto", "REPARTO_VENDEDORES": "", "CHATWOOT_INBOX_ID": "",
+                  "CHATWOOT_ACCOUNT_ID": "", "REPARTO_CAPACIDAD": "", "SYNC_PLANES_HORA": "",
+                  "ALERTAS_FUENTE_HORAS": "", "MAIL_PORT": "", "MAIL_FROM_NAME": "",
+                  "EXTRACT_MODEL": ""})
+    assert r["vendedores"] == ["ana", "beto"]
+    assert r["chatwoot"] == ["1", 1]
+    assert r["remitente"] == "Crece Group"
+    assert r["modelo"] == "claude-sonnet-4-6"
+
+
+def test_el_csv_de_crece_lleva_su_calificacion():
+    r = _revisar({"RESPONSABLES": "ana"})
+    for col in ("regimen", "trabajadores", "ciudad", "quien_lleva", "meses_atrasado",
+                "facturacion_anual", "comprobantes_mes", "modulos_interes"):
+        assert col in r["csv"], col
+    assert not {"conversion_prob", "plan_estado", "origen", "estado_pbf"} & set(r["csv"])

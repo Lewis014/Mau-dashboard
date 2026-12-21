@@ -43,6 +43,7 @@ def _foto_actual() -> dict:
         "CAMPANA_DUENO": alertas.CAMPANA_DUENO,
         "TIPOS": alertas.TIPOS,
         "DIMENSIONES": afinidad.dimensiones_json(),
+        "EXPORT_COLUMNAS": main.EXPORT_COLUMNAS,
     }
 
 

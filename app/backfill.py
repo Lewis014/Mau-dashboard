@@ -57,11 +57,12 @@ TEST_LEADS = PERFIL.TEST_LEADS
 MIN_SUBSTANTIVE_HUMAN_TURNS = 2       # filtro anti-basura
 SUBSTANTIVE_MIN_CHARS = 15            # un turno humano "cuenta" si supera esto
 
-EXTRACT_MODEL = os.getenv("EXTRACT_MODEL", "claude-sonnet-4-6")
+EXTRACT_MODEL = os.getenv("EXTRACT_MODEL") or "claude-sonnet-4-6"
 
 CHATWOOT_HOST = os.getenv("CHATWOOT_HOST", "http://chatwoot_web:3000")
-CHATWOOT_ACCOUNT = os.getenv("CHATWOOT_ACCOUNT_ID", "1")
-CHATWOOT_INBOX = int(os.getenv("CHATWOOT_INBOX_ID", "1"))
+# En blanco = sin definir (un env_file pasa «VAR=» como cadena vacia).
+CHATWOOT_ACCOUNT = os.getenv("CHATWOOT_ACCOUNT_ID") or "1"
+CHATWOOT_INBOX = int(os.getenv("CHATWOOT_INBOX_ID") or "1")
 CHATWOOT_TOKEN = os.getenv("CHATWOOT_API_TOKEN", "")
 
 # Lo que depende del negocio vive en el perfil (app/perfiles/<PERFIL>.py): que le dice el

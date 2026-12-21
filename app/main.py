@@ -95,13 +95,15 @@ LOCAL_TZ = os.getenv("LOCAL_TZ", "America/Lima")
 # Hora local a la que se sincronizan los planes con mau-web cada dia. -1 lo desactiva.
 # Una vez al dia sobra: las pruebas duran 15 dias y los pagos los aprueba un admin a mano,
 # no hay nada que cambie mas rapido.
-SYNC_PLANES_HORA = int(os.getenv("SYNC_PLANES_HORA", "7"))
+# «or» y no el segundo argumento de getenv: un env_file pasa «VAR=» como cadena vacia, y en
+# blanco tiene que contar como sin definir (vale para las demas variables con defecto).
+SYNC_PLANES_HORA = int(os.getenv("SYNC_PLANES_HORA") or "7")
 
 # Horas sin que nadie escriba en el inbox a partir de las cuales se considera que la fuente
 # esta muda: el dashboard lo dice en pantalla y sale un aviso (app/alertas.py, revisar_fuente).
 # Con el ritmo normal de ~7 leads al dia, un dia entero en blanco ya es una anomalia; 0 lo
 # fuerza siempre, que es como se prueba que el aviso llega de verdad.
-FUENTE_MUDA_HORAS = int(os.getenv("ALERTAS_FUENTE_HORAS", "24"))
+FUENTE_MUDA_HORAS = int(os.getenv("ALERTAS_FUENTE_HORAS") or "24")
 
 # Limites de los campos de seguimiento. El siguiente paso es CORTO a proposito: si admite
 # un parrafo deja de ser una accion y se convierte en otra nota.
@@ -974,6 +976,10 @@ async def lifespan(app: FastAPI):
 
     from app.alertas import estado_config
     print(f"[alertas] {estado_config()}", flush=True)
+    # De donde lee las conversaciones. Dicho al arrancar porque una cuenta o bandeja
+    # equivocada no da error: solo trae cero conversaciones.
+    from app.backfill import CHATWOOT_ACCOUNT, CHATWOOT_INBOX
+    print(f"[chatwoot] cuenta {CHATWOOT_ACCOUNT}, bandeja {CHATWOOT_INBOX}", flush=True)
 
     yield
 
@@ -1499,44 +1505,9 @@ async def list_leads(
     return {"total": total, "items": items}
 
 
-# Columnas del CSV: (cabecera, columna SQL, formateador). El orden es el de la tabla en
-# pantalla, y detras van los campos que la tabla no muestra pero que hacen falta para
-# cruzar con HubSpot o Meta Ads (RUC, industria, canal, fechas del plan).
-EXPORT_COLUMNAS: list[tuple[str, str, str]] = [
-    ("telefono",             "lead_id",              "telefono"),
-    ("nombre",               "contact_name",         "texto"),
-    ("empresa",              "company_name",         "texto"),
-    ("correo",               "email",                "texto"),
-    ("ruc",                  "tax_id",               "texto"),
-    ("industria",            "industry",             "texto"),
-    ("segmento",             "segmento",             "texto"),
-    ("tipo_lead",            "tipo_lead",            "texto"),
-    ("calificado",           "qualified",            "si_no"),
-    ("prob_conversion_pct",  "conversion_prob",      "porcentaje"),
-    ("estado",               "outcome",              "texto"),
-    ("etiquetas",            "outcome_tags",         "lista"),
-    ("plan_estado",          "plan_estado",          "texto"),
-    ("plan_nombre",          "plan_nombre",          "texto"),
-    ("plan_inicia",          "plan_inicia",          "fecha_local"),
-    ("plan_expira",          "plan_expira",          "fecha_local"),
-    ("siguiente_paso",       "siguiente_paso",       "texto"),
-    ("siguiente_paso_fecha", "siguiente_paso_fecha", "fecha"),
-    ("canal",                "canal",                "texto"),
-    ("mensajes",             "message_count",        "texto"),
-    ("fecha_captura",        "captured_at",          "fecha_hora_local"),
-    # Feria PBF 2026 (v4 §13). Vacias en los leads que no vienen de la feria.
-    ("pbf_origen",           "origen",               "texto"),
-    ("pbf_semaforo",         "color",                "texto"),
-    ("pbf_perfil",           "perfil",               "texto"),
-    ("pbf_rucs",             "num_ruc_rango",        "texto"),
-    ("pbf_consentimiento",   "consentimiento",       "texto"),
-    ("pbf_estado",           "estado_pbf",           "texto"),
-    ("pbf_cita",             "cita_dia",             "texto"),
-    ("pbf_franja",           "cita_franja",          "texto"),
-    ("prioridad",            "prioridad",            "texto"),
-    ("prioridad_motivo",     "prioridad_motivo",     "texto"),
-    ("no_escribir",          "opt_out",              "si_no"),
-]
+# Columnas del CSV: (cabecera, columna SQL, formateador). Son del perfil: el Excel de cada
+# negocio lleva sus datos (ver EXPORT_COLUMNAS en app/perfiles/<id>.py).
+EXPORT_COLUMNAS: list[tuple[str, str, str]] = [tuple(c) for c in PERFIL.EXPORT_COLUMNAS]
 
 
 def _csv_valor(valor, formato: str) -> str:
@@ -1997,7 +1968,7 @@ async def score_lead(lead_id: str, _=Depends(check_auth)):
 # Tope de leads abiertos por vendedor. 0 = sin tope, y es el defecto a proposito: inventar
 # un numero aqui haria que el sistema dejara leads sin repartir por una cifra que nadie ha
 # medido. Se sube cuando el equipo sepa cuantos puede llevar cada uno de verdad.
-REPARTO_CAPACIDAD = int(os.getenv("REPARTO_CAPACIDAD", "0"))
+REPARTO_CAPACIDAD = int(os.getenv("REPARTO_CAPACIDAD") or "0")
 
 # Quien entra en el reparto automatico. Es un SUBCONJUNTO de TAG_GROUPS["responsable"], y la
 # distincion importa: llevar un lead y estar en la cola de reparto no son lo mismo. Jhon es
@@ -2008,9 +1979,9 @@ REPARTO_CAPACIDAD = int(os.getenv("REPARTO_CAPACIDAD", "0"))
 # OJO: sumar a alguien nuevo pide ademas anadirlo a las etiquetas del perfil (grupo
 # responsable en app/perfiles/<id>.py), porque de ahi salen la etiqueta, su color y los filtros.
 REPARTO_VENDEDORES = [v.strip().lower() for v in
-                      os.getenv("REPARTO_VENDEDORES",
-                                getattr(PERFIL, "REPARTO_VENDEDORES",
-                                        ",".join(TAG_GROUPS["responsable"]))).split(",")
+                      (os.getenv("REPARTO_VENDEDORES")
+                       or getattr(PERFIL, "REPARTO_VENDEDORES", ",".join(TAG_GROUPS["responsable"]))
+                       ).split(",")
                       if v.strip()]
 
 # Un lead cerrado ya no se reparte: no queda nada que trabajar en el.

@@ -19,6 +19,7 @@ MARCA = {
     "sub": "Lead Scoring · Contatech",
     "titulo": "MAU — Leads Dashboard",
     "resumen": "Resumen del pipeline de leads de MAU.",
+    "remitente": "MAU · Contatech",
     "brief_pie": "Generado automáticamente por MAU Lead Scoring — uso interno del equipo comercial.",
 }
 
@@ -159,6 +160,45 @@ CAMPOS_DETALLE = [
     ["motivo", "Motivo"], ["fecha_recontacto", "Recontactar"], ["premio_ruleta", "Premio ruleta"],
     ["prioridad", "Prioridad"], ["prioridad_motivo", "Motivo de la prioridad"],
 ]
+# Columnas del CSV: (cabecera, columna SQL, formateador). El orden es el de la tabla en
+# pantalla, y detras van los campos que la tabla no muestra pero que hacen falta para
+# cruzar con HubSpot o Meta Ads (RUC, industria, canal, fechas del plan).
+EXPORT_COLUMNAS = [
+    ("telefono",             "lead_id",              "telefono"),
+    ("nombre",               "contact_name",         "texto"),
+    ("empresa",              "company_name",         "texto"),
+    ("correo",               "email",                "texto"),
+    ("ruc",                  "tax_id",               "texto"),
+    ("industria",            "industry",             "texto"),
+    ("segmento",             "segmento",             "texto"),
+    ("tipo_lead",            "tipo_lead",            "texto"),
+    ("calificado",           "qualified",            "si_no"),
+    ("prob_conversion_pct",  "conversion_prob",      "porcentaje"),
+    ("estado",               "outcome",              "texto"),
+    ("etiquetas",            "outcome_tags",         "lista"),
+    ("plan_estado",          "plan_estado",          "texto"),
+    ("plan_nombre",          "plan_nombre",          "texto"),
+    ("plan_inicia",          "plan_inicia",          "fecha_local"),
+    ("plan_expira",          "plan_expira",          "fecha_local"),
+    ("siguiente_paso",       "siguiente_paso",       "texto"),
+    ("siguiente_paso_fecha", "siguiente_paso_fecha", "fecha"),
+    ("canal",                "canal",                "texto"),
+    ("mensajes",             "message_count",        "texto"),
+    ("fecha_captura",        "captured_at",          "fecha_hora_local"),
+    # Feria PBF 2026 (v4 §13). Vacias en los leads que no vienen de la feria.
+    ("pbf_origen",           "origen",               "texto"),
+    ("pbf_semaforo",         "color",                "texto"),
+    ("pbf_perfil",           "perfil",               "texto"),
+    ("pbf_rucs",             "num_ruc_rango",        "texto"),
+    ("pbf_consentimiento",   "consentimiento",       "texto"),
+    ("pbf_estado",           "estado_pbf",           "texto"),
+    ("pbf_cita",             "cita_dia",             "texto"),
+    ("pbf_franja",           "cita_franja",          "texto"),
+    ("prioridad",            "prioridad",            "texto"),
+    ("prioridad_motivo",     "prioridad_motivo",     "texto"),
+    ("no_escribir",          "opt_out",              "si_no"),
+]
+
 # Etiqueta de la columna de lista (modulos_interes) en el detalle. Vacia = no se enseña.
 ETIQUETA_LISTA = "Módulos de interés"
 
