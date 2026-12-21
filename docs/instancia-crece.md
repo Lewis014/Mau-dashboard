@@ -33,7 +33,16 @@ python -m pytest tests
 
 ## Despliegue
 
-Los pasos 1 a 4 se hacen una sola vez.
+Los pasos 0 a 4 se hacen una sola vez.
+
+### 0. El código
+
+Crece sale de su propio checkout en la VM, `/home/contatech-aegis/Mau-dashboard-crece`: un `git worktree` del mismo repositorio, en la rama `feat/perfil-crece` mientras no esté en main. Así el checkout de MAU (`/home/contatech-aegis/Mau-dashboard`) no cambia, y cada instancia se actualiza por su lado.
+
+```
+sudo -u contatech-aegis git -C /home/contatech-aegis/Mau-dashboard fetch origin
+sudo -u contatech-aegis git -C /home/contatech-aegis/Mau-dashboard worktree add /home/contatech-aegis/Mau-dashboard-crece feat/perfil-crece
+```
 
 ### 1. La base
 
@@ -71,20 +80,21 @@ Sus números van en `.env.crece`:
 
 ### 3. Variables
 
-En el checkout de la VM:
+En el checkout de Crece en la VM (`/home/contatech-aegis/Mau-dashboard-crece`):
 
 1. Copiar `.env.crece.example` a `.env.crece`.
-2. Completar los valores. `.env.crece` está en `.gitignore`.
+2. Dejarlo solo para su dueño (`chmod 600`) y completar los valores. `.env.crece` está en `.gitignore`.
 
 La clave de Anthropic tiene que ser la de Crece, o una cuenta aparte con tope de gasto. Nunca la de MAU, que alimenta el OCR de producción.
 
 ### 4. Levantar
 
-Desde el checkout de la VM (`/home/contatech-aegis/Mau-dashboard`):
+Con `--project-directory`, porque `soporte01` no puede entrar a la carpeta de contatech-aegis:
 
 ```
-docker compose -p crece-dashboard -f docker-compose.crece.yml up -d --build
-docker logs crece-dashboard --tail 20
+D=/home/contatech-aegis/Mau-dashboard-crece
+sudo docker compose -p crece-dashboard --project-directory $D -f $D/docker-compose.crece.yml up -d --build
+sudo docker logs crece-dashboard --tail 20
 ```
 
 El arranque tiene que decir `perfil crece` y nombrar a los vendedores. El contenedor queda en `127.0.0.1:8001`, con un tope de 384 MB (`mem_limit`): la VM anda justa de memoria, y así un problema del de Crece no se lleva al bot de MAU. Para cambiar el puerto, exportar `CRECE_PUERTO` antes del comando. Se publica con el mismo proxy que el de MAU, en el subdominio que se acuerde con Crece.
@@ -97,12 +107,14 @@ El contenedor `db_backup` respalda las bases `n8n` y `chatwoot` (sus variables `
 
 ### Actualizar
 
-Las dos instancias salen del mismo checkout. Después de un `git pull` se reconstruyen las dos:
+Cada instancia sale de su checkout y se actualiza por su lado:
 
-- MAU: con su comando de siempre.
-- Crece: con el del paso 4.
+- MAU: `git pull` en `/home/contatech-aegis/Mau-dashboard` y su comando de siempre.
+- Crece: `sudo -u contatech-aegis git -C /home/contatech-aegis/Mau-dashboard-crece pull` y el comando del paso 4.
 
 Una instancia que no se reconstruye sigue con el código viejo.
+
+Cuando la rama pase a main, el checkout de Crece no puede tomar la rama main, porque ya la tiene el de MAU. Se deja en `origin/main` sin rama (`git -C … fetch` y `git -C … checkout --detach origin/main`, también para actualizar), o se borra con `git worktree remove` y Crece pasa al checkout de MAU, llevando su `.env.crece`.
 
 ## Alertas del equipo
 
