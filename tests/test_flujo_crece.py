@@ -162,6 +162,12 @@ def test_la_base_de_conocimiento_va_en_el_prompt(flujo):
     assert not [n for n in wf["nodes"] if n["type"] == "n8n-nodes-base.webhook" and n["name"] != "Chatwoot"]
 
 
+def test_el_agente_usa_haiku_5_5(flujo):
+    modelo = _nodo(flujo[0], "Claude Chat Model")["parameters"]
+    assert modelo["model"] == {"__rl": True, "mode": "id", "value": "claude-haiku-5-5"}
+    assert not modelo["options"]
+
+
 def test_la_base_de_conocimiento_tiene_tope(monkeypatch):
     monkeypatch.setattr(b, "TOPE_KB", 100)
     with pytest.raises(SystemExit, match="el tope es 100"):

@@ -52,6 +52,9 @@ CHATWOOT_API = "http://chatwoot_web:3000/api/v1/accounts/"
 # turno: este tope (unos 8.000 tokens) avisa antes de que pese en el costo. Si Crece manda mas que
 # esto, conviene recortarla o volver a una busqueda.
 TOPE_KB = 30_000
+# El modelo del agente. El V4 de MAU usa Haiku 4.5; en la prueba del 21/12/2026 (10 conversaciones)
+# Haiku 5.5 cumplio mejor las reglas y costo 7 veces menos.
+MODELO_AGENTE = "claude-haiku-5-5"
 # Opciones del modelo que no se tocan: Claude Haiku 5.5 rechaza (400) temperatura, topK y topP
 # distintos de los suyos y el thinking con presupuesto. Sin ellas, cambiar el modelo es cambiar el id.
 OPCIONES_MODELO_PROHIBIDAS = {"temperature", "topK", "topP", "thinking", "thinkingBudget"}
@@ -543,6 +546,7 @@ def construir(a, v4: dict) -> tuple[dict, list[str]]:
 
     # ── Agente ───────────────────────────────────────────────────────────────────────────
     P("AI Sales Agent")["options"]["systemMessage"] = "=" + armar_prompt(a.agenda)
+    P("Claude Chat Model")["model"] = {"__rl": True, "mode": "id", "value": MODELO_AGENTE}
     P("Format Lead Context")["jsCode"] = inyectar(
         leer("format-lead-context.js"), {"SERVICIOS": servicios(), "MOTIVOS": motivos_agente(),
                                          "SEGUIMIENTO": mensajes_seguimiento(a.agenda)},
