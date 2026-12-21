@@ -37,7 +37,7 @@ AHORA_S = 1797796800
 
 
 def _args(**cambios) -> Namespace:
-    a = {"cuenta": 2, "bandeja": 7, "agenda": "https://agenda.example.com/crece", **CREDS}
+    a = {"cuenta": 6, "bandeja": 7, "agenda": "https://agenda.example.com/crece", **CREDS}
     a.update(cambios)
     return Namespace(**a)
 
@@ -95,7 +95,7 @@ def test_marca_antes_de_mandar(seguimiento):
     assert "WHERE lead_id = $1 AND followup_step = $2 - 1" in marcar["query"]
     assert "RETURNING lead_id, $3::bigint AS conversation_id, $4::text AS content" in marcar["query"]
     envio = _nodo(wf, "Send Follow-up")
-    assert envio["parameters"]["url"].endswith("/accounts/2/conversations/{{ $json.conversation_id }}/messages")
+    assert envio["parameters"]["url"].endswith("/accounts/6/conversations/{{ $json.conversation_id }}/messages")
     assert envio["onError"] == "continueRegularOutput"
     cond = _nodo(wf, b.MARCADO)["parameters"]["conditions"]["conditions"]
     assert [c["leftValue"] for c in cond] == ["={{ !!$json.conversation_id }}"]
@@ -119,9 +119,13 @@ def test_la_regla_de_atendido_es_la_de_las_alertas():
 
 
 def test_borrador_del_seguimiento(mau):
-    wf, pendientes = b.construir_seguimiento(_args(bandeja=None, cred_postgres=None, cred_chatwoot=None), *mau)
+    wf, pendientes = b.construir_seguimiento(
+        _args(cuenta=None, bandeja=None, cred_postgres=None, cred_chatwoot=None), *mau)
     assert wf["name"].endswith("(BORRADOR)")
-    assert len(pendientes) == 3
+    assert len(pendientes) == 4
+    urls = [n["parameters"]["url"] for n in wf["nodes"]
+            if "chatwoot_web" in str(n["parameters"].get("url", ""))]
+    assert len(urls) == 3 and all("/accounts/PENDIENTE/" in u for u in urls)
     assert b.revisar_seguimiento(wf, *mau) == []
 
 

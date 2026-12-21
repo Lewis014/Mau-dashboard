@@ -13,6 +13,10 @@ services:
     build: .
     container_name: crece-dashboard
     restart: unless-stopped
+    # La VM anda justa de memoria. Con este tope, un problema de este contenedor no se lleva al
+    # bot de MAU (n8n, Chatwoot): el kernel lo corta a el y compose lo vuelve a levantar. El de
+    # MAU usa unos 190 MB.
+    mem_limit: 384m
     ports:
       - "127.0.0.1:${CRECE_PUERTO:-8001}:8000"
     env_file: .env.crece

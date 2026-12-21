@@ -9,9 +9,9 @@ y webhooks) y escribe el flujo de Crece en n8n/crece/salida/. Del seguimiento de
 el SQL, el codigo y los textos de Crece. No publica nada: los JSON se importan a mano en n8n (ver
 docs/instancia-crece.md).
 
-    python n8n/crece/build_flujo.py                    # borrador: sin bandeja ni credenciales
-    python n8n/crece/build_flujo.py --bandeja 7 --cred-postgres ID --cred-chatwoot ID \\
-        --cred-anthropic ID --cred-openai ID [--cuenta 2] [--agenda URL] [--v4 RUTA] \\
+    python n8n/crece/build_flujo.py                    # borrador: sin cuenta, bandeja ni credenciales
+    python n8n/crece/build_flujo.py --cuenta ID --bandeja ID --cred-postgres ID --cred-chatwoot ID \\
+        --cred-anthropic ID --cred-openai ID [--agenda URL] [--v4 RUTA] \\
         [--reenganche RUTA] [--salida DIR]
 
 Lo propio de Crece sale de app/perfiles/crece.py (prefijo de la memoria, motivos urgentes,
@@ -42,7 +42,10 @@ ARCHIVO = "AI Sales Agent Crece.json"
 NOMBRE = f"AI Sales Agent — {PERFIL.MARCA['nombre']}"
 ID_FLUJO = hashlib.sha256(b"crece-agente-whatsapp").hexdigest()[:16]
 
-CUENTA_POR_DEFECTO = 2
+# Sin --cuenta, las URL de Chatwoot llevan esto y el flujo es un borrador. La cuenta no tiene
+# valor por defecto: Chatwoot le da a la de Crece el id siguiente al crearla, y la instalacion ya
+# tiene otras cuentas que no son de Crece.
+CUENTA_PENDIENTE = "PENDIENTE"
 PREFIJO_REDIS = "crece:"
 COLECCION = "crece_knowledge_base"
 CARPETA_KB = "crece/"
@@ -109,8 +112,9 @@ SE_VAN = {
 # Solo la cuenta y la bandeja de Crece. Va al principio de 'Message Extractor'.
 FILTRO_CRECE = """// Solo la cuenta y la bandeja de WhatsApp de Crece (n8n/crece/build_flujo.py). Chatwoot numera
 // las bandejas en toda la instalacion, asi que la 1 no es la de Crece.
-const CUENTA_CRECE = 0;
+const CUENTA_CRECE = null;
 const BANDEJA_CRECE = null;
+if (!CUENTA_CRECE) throw new Error('Falta la cuenta de Crece: armar el flujo con build_flujo.py --cuenta');
 if (!BANDEJA_CRECE) throw new Error('Falta la bandeja de Crece: armar el flujo con build_flujo.py --bandeja');
 if (body.account && Number(body.account.id) !== CUENTA_CRECE) return [];
 if (Number((body.conversation || {}).inbox_id || body.inbox?.id) !== BANDEJA_CRECE) return [];
@@ -285,6 +289,21 @@ def reemplazar(texto: str, viejo: str, nuevo: str, donde: str, veces: int = 1) -
     return texto.replace(viejo, nuevo)
 
 
+def _cuenta(a) -> str:
+    """La cuenta de Crece en las URL de Chatwoot, o la marca del borrador."""
+    return str(a.cuenta) if a.cuenta else CUENTA_PENDIENTE
+
+
+def _cuenta_y_bandeja(a) -> list[str]:
+    pendientes = []
+    if not a.cuenta:
+        pendientes.append("--cuenta: el id de la cuenta de Crece en Chatwoot, el que sale en su URL "
+                          "(…/app/accounts/<id>/…) despues de crearla")
+    if not a.bandeja:
+        pendientes.append("--bandeja: el id de la bandeja de WhatsApp de Crece en Chatwoot")
+    return pendientes
+
+
 def inyectar(js: str, constantes: dict, donde: str) -> str:
     """Pone el valor de cada `const NOMBRE = …;` (una sola linea por constante)."""
     for nombre, valor in constantes.items():
@@ -445,9 +464,7 @@ def construir(a, v4: dict) -> tuple[dict, list[str]]:
         raise SystemExit("El V4 cambio. Nodos nuevos sin decidir si van a Crece: "
                          f"{sorted(sin_decidir)}. Nodos que ya no estan: {sorted(faltan)}")
 
-    pendientes = []
-    if not a.bandeja:
-        pendientes.append("--bandeja: el id de la bandeja de WhatsApp de Crece en Chatwoot")
+    pendientes = _cuenta_y_bandeja(a)
     credenciales, faltan = _credenciales(a, [v4], PROPIAS)
     pendientes += faltan
 
@@ -492,13 +509,13 @@ def construir(a, v4: dict) -> tuple[dict, list[str]]:
     js = reemplazar(js, "const inboxId = 1;",
                     "// La bandeja del evento: 'Message Extractor' ya dejo pasar solo la de Crece.\n"
                     "const inboxId = Number(identity.inboxId);", "Chatwoot — Process Contact")
-    js = reemplazar(js, "accountId: '1',", f"accountId: '{a.cuenta}',", "Chatwoot — Process Contact")
+    js = reemplazar(js, "accountId: '1',", f"accountId: '{_cuenta(a)}',", "Chatwoot — Process Contact")
     P("Chatwoot — Process Contact")["jsCode"] = js
     urls = 0
     for n in nodos:
         url = n["parameters"].get("url")
         if isinstance(url, str) and CHATWOOT_API + "1/" in url:
-            n["parameters"]["url"] = url.replace(CHATWOOT_API + "1/", f"{CHATWOOT_API}{a.cuenta}/")
+            n["parameters"]["url"] = url.replace(CHATWOOT_API + "1/", f"{CHATWOOT_API}{_cuenta(a)}/")
             urls += 1
     if urls != 4:
         raise SystemExit(f"Se esperaban 4 URLs de la cuenta 1 de Chatwoot y hay {urls}: cambio el V4")
@@ -636,9 +653,7 @@ def construir_seguimiento(a, v4: dict, base: dict) -> tuple[dict, list[str]]:
         raise SystemExit("SEGUIMIENTO_HORARIO: (desde, hasta) en horas enteras, desde < hasta")
     mensajes = mensajes_seguimiento(a.agenda)
 
-    pendientes = []
-    if not a.bandeja:
-        pendientes.append("--bandeja: el id de la bandeja de WhatsApp de Crece en Chatwoot")
+    pendientes = _cuenta_y_bandeja(a)
     credenciales, faltan = _credenciales(a, [v4, base], ("postgres", "httpHeaderAuth"))
     pendientes += faltan
 
@@ -660,7 +675,7 @@ def construir_seguimiento(a, v4: dict, base: dict) -> tuple[dict, list[str]]:
     for n in nodos:
         url = n["parameters"].get("url")
         if isinstance(url, str) and CHATWOOT_API + "1/" in url:
-            n["parameters"]["url"] = url.replace(CHATWOOT_API + "1/", f"{CHATWOOT_API}{a.cuenta}/")
+            n["parameters"]["url"] = url.replace(CHATWOOT_API + "1/", f"{CHATWOOT_API}{_cuenta(a)}/")
             urls += 1
     if urls != 3:
         raise SystemExit(f"Se esperaban 3 URLs de la cuenta 1 de Chatwoot en el seguimiento y hay {urls}")
@@ -910,7 +925,7 @@ def main(argv=None) -> dict:
     p.add_argument("--reenganche", default=str(REENGANCHE_POR_DEFECTO),
                    help="Re-engagement Follow-up.json de MAU (solo lectura)")
     p.add_argument("--salida", default=str(SALIDA_POR_DEFECTO))
-    p.add_argument("--cuenta", type=int, default=CUENTA_POR_DEFECTO, help="id de la cuenta de Crece en Chatwoot")
+    p.add_argument("--cuenta", type=int, help="id de la cuenta de Crece en Chatwoot (sale en su URL)")
     p.add_argument("--bandeja", type=int, help="id de la bandeja de WhatsApp de Crece en Chatwoot")
     p.add_argument("--agenda", default=PERFIL.LINK_DEMO, help="enlace de la agenda (por defecto CRECE_AGENDA_URL)")
     for arg, nombre in ((a, n) for a, n in PROPIAS.values()):
@@ -918,6 +933,8 @@ def main(argv=None) -> dict:
     a = p.parse_args(argv)
     if a.cuenta == 1:
         raise SystemExit("--cuenta 1 es la cuenta de MAU en Chatwoot")
+    if a.cuenta is not None and a.cuenta < 1:
+        raise SystemExit("--cuenta tiene que ser el id de la cuenta de Crece en Chatwoot")
     if a.agenda and not a.agenda.startswith("https://"):
         raise SystemExit("--agenda tiene que ser un enlace https://")
 
@@ -930,7 +947,7 @@ def main(argv=None) -> dict:
         raise SystemExit("El flujo de Crece no paso la revision:\n- " + "\n- ".join(errores))
     escritos = escribir(wf, seguimiento, Path(a.salida))
 
-    print(f"{escritos[0]}: {len(wf['nodes'])} nodos, cuenta {a.cuenta}, bandeja {a.bandeja or 'PENDIENTE'}")
+    print(f"{escritos[0]}: {len(wf['nodes'])} nodos, cuenta {_cuenta(a)}, bandeja {a.bandeja or 'PENDIENTE'}")
     desde, hasta = PERFIL.SEGUIMIENTO_HORARIO
     print(f"{escritos[1]}: {len(PERFIL.SEGUIMIENTO_MENSAJES)} mensajes, tras "
           f"{PERFIL.SEGUIMIENTO_ESPERA_HORAS} h sin respuesta, de {desde} a {hasta} h (Lima)")

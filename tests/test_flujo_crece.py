@@ -33,7 +33,7 @@ CREDS = {"cred_postgres": "pg-crece", "cred_chatwoot": "cw-crece", "cred_anthrop
 
 
 def _args(**cambios) -> Namespace:
-    a = {"v4": str(b.V4_POR_DEFECTO), "cuenta": 2, "bandeja": 7, "agenda": AGENDA, **CREDS}
+    a = {"v4": str(b.V4_POR_DEFECTO), "cuenta": 6, "bandeja": 7, "agenda": AGENDA, **CREDS}
     a.update(cambios)
     return Namespace(**a)
 
@@ -124,13 +124,16 @@ def test_no_acepta_credenciales_ni_cuenta_de_mau(v4):
         b.construir(_args(cred_postgres=pg_mau), v4)
     with pytest.raises(SystemExit, match="cuenta de MAU"):
         b.main(["--cuenta", "1"])
+    with pytest.raises(SystemExit, match="el id de la cuenta de Crece"):
+        b.main(["--cuenta", "0"])
 
 
 def test_borrador_y_base_de_conocimiento(tmp_path):
     r = b.main(["--salida", str(tmp_path), "--agenda", ""])
     assert r["flujo"]["name"].endswith("(BORRADOR)")
     assert r["seguimiento"]["name"].endswith("(BORRADOR)")
-    assert len(r["pendientes"]) == 5
+    assert len(r["pendientes"]) == 6
+    assert any(p.startswith("--cuenta") for p in r["pendientes"])
     assert (tmp_path / b.ARCHIVO).is_file() and (tmp_path / b.ARCHIVO_SEGUIMIENTO).is_file()
     docs = sorted((tmp_path / "kb").iterdir())
     assert [d.name for d in docs] == ["preguntas-frecuentes.md", "servicios.md"]
@@ -181,7 +184,7 @@ def test_todo_el_codigo_compila(flujo, tmp_path):
             assert p.returncode == 0, f"{n['name']}: {p.stderr}"
 
 
-def _evento(cuenta=2, bandeja=7):
+def _evento(cuenta=6, bandeja=7):
     return {"body": {"event": "message_created", "message_type": "incoming", "content": "Hola, info",
                      "account": {"id": cuenta},
                      "conversation": {"id": 55, "inbox_id": bandeja, "messages": []},
@@ -204,6 +207,23 @@ def test_el_borrador_falla_fuerte_sin_bandeja(borrador, tmp_path):
         _correr(borrador[1], "Message Extractor", {"input": [_evento()]}, tmp_path)
 
 
+def test_sin_cuenta_es_borrador_y_no_supone_ninguna(v4, tmp_path):
+    # La cuenta no tiene valor por defecto: la de Crece es la que Chatwoot le de al crearla.
+    wf, pendientes = b.construir(_args(cuenta=None), v4)
+    assert wf["name"].endswith("(BORRADOR)")
+    assert [p for p in pendientes if p.startswith("--cuenta")]
+    urls = [n["parameters"]["url"] for n in wf["nodes"]
+            if "chatwoot_web" in str(n["parameters"].get("url", ""))]
+    # Las 4 URL fijas llevan la marca; las demas toman la cuenta de 'Chatwoot — Process Contact'.
+    assert sum("/accounts/PENDIENTE/" in u for u in urls) == 4
+    assert not [u for u in urls if re.search(r"/accounts/\d", u)]
+    assert "accountId: 'PENDIENTE'" in _nodo(wf, "Chatwoot — Process Contact")["parameters"]["jsCode"]
+    assert b.revisar(wf, v4) == []
+    if NODE:
+        with pytest.raises(AssertionError, match="Falta la cuenta de Crece"):
+            _correr(_guardar(wf, tmp_path), "Message Extractor", {"input": [_evento()]}, tmp_path)
+
+
 @con_node
 def test_process_contact_usa_la_bandeja_del_evento(flujo, tmp_path):
     datos = {
@@ -214,7 +234,7 @@ def test_process_contact_usa_la_bandeja_del_evento(flujo, tmp_path):
     }
     r = _correr(flujo[1], "Chatwoot — Process Contact", datos, tmp_path)["salida"][0]["json"]
     assert r["conversationId"] == 71
-    assert r["accountId"] == "2"
+    assert r["accountId"] == "6"
     assert r["agentAssigned"] is False
 
 

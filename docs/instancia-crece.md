@@ -37,12 +37,19 @@ Los pasos 1 a 4 se hacen una sola vez.
 
 ### 1. La base
 
-Se corre en el Postgres del stack contatech-aegis, como su usuario dueño:
+Se corre en el Postgres del stack contatech-aegis, como su usuario dueño (el `POSTGRES_USER` del stack):
+
+```
+sudo docker exec -it postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres'
+```
 
 ```sql
-CREATE ROLE crece LOGIN PASSWORD '<clave>';
+CREATE ROLE crece LOGIN;
+\password crece
 CREATE DATABASE crece OWNER crece;
 ```
+
+`\password` pide la clave sin mostrarla y no la deja en el historial. La misma clave va en `DB_PASSWORD` de `.env.crece` y en la credencial `Postgres Crece` de n8n.
 
 El usuario `crece` puede conectarse a la base `n8n`, porque Postgres da CONNECT a todos por defecto. Pero no puede leer sus tablas, porque son del usuario de n8n. La tabla `leads_dataset` de Crece la crea el dashboard al arrancar.
 
@@ -50,8 +57,8 @@ El usuario `crece` puede conectarse a la base `n8n`, porque Postgres da CONNECT 
 
 En el super admin de Chatwoot:
 
-1. Crear la cuenta de Crece. La cuenta 1 es la de MAU.
-2. Crear un usuario administrador en esa cuenta, y en ella su bandeja de WhatsApp.
+1. Crear la cuenta de Crece. Su id lo pone Chatwoot y no hay que suponerlo: la instalación ya tiene otras cuentas que no son de Crece, y la 1 es la de MAU. Sale en la URL de la cuenta (`…/app/accounts/<id>/…`).
+2. Crear un usuario administrador solo de esa cuenta, y en ella su bandeja de WhatsApp. Que sea un usuario propio y no el de MAU: su Access Token es el que usan el dashboard y el flujo, y con el usuario de MAU ese token también abriría la cuenta 1.
 
 Sus números van en `.env.crece`:
 
@@ -80,9 +87,13 @@ docker compose -p crece-dashboard -f docker-compose.crece.yml up -d --build
 docker logs crece-dashboard --tail 20
 ```
 
-El arranque tiene que decir `perfil crece` y nombrar a los vendedores. El contenedor queda en `127.0.0.1:8001`. Para cambiar el puerto, exportar `CRECE_PUERTO` antes del comando. Se publica con el mismo proxy que el de MAU, en el subdominio que se acuerde con Crece.
+El arranque tiene que decir `perfil crece` y nombrar a los vendedores. El contenedor queda en `127.0.0.1:8001`, con un tope de 384 MB (`mem_limit`): la VM anda justa de memoria, y así un problema del de Crece no se lleva al bot de MAU. Para cambiar el puerto, exportar `CRECE_PUERTO` antes del comando. Se publica con el mismo proxy que el de MAU, en el subdominio que se acuerde con Crece.
 
 El proyecto se llama `crece-dashboard` a propósito. Con el mismo proyecto que el de MAU (`mau-dashboard`), compose tomaría al otro contenedor por huérfano.
+
+### Respaldo
+
+El contenedor `db_backup` respalda las bases `n8n` y `chatwoot` (sus variables `DB01_*` y `DB02_*`), no la de Crece. Antes de salir en vivo se le agrega `crece` como `DB03_*` en el compose de contatech-aegis.
 
 ### Actualizar
 
@@ -160,11 +171,11 @@ Los textos no llevan el enlace de la agenda: si el cliente dice que sí, el agen
 2. **Armar el flujo**, desde la raíz del repo, con `contatech-aegis` al lado:
 
    ```
-   python n8n/crece/build_flujo.py --bandeja <id> --cred-postgres <id> --cred-chatwoot <id> \
-       --cred-anthropic <id> --cred-openai <id> [--cuenta 2] [--agenda <enlace>]
+   python n8n/crece/build_flujo.py --cuenta <id> --bandeja <id> --cred-postgres <id> \
+       --cred-chatwoot <id> --cred-anthropic <id> --cred-openai <id> [--agenda <enlace>]
    ```
 
-   Escribe los dos flujos, `n8n/crece/salida/AI Sales Agent Crece.json` y `n8n/crece/salida/Seguimiento Crece.json`, y la base de conocimiento en `n8n/crece/salida/kb/`. La carpeta `salida/` no se versiona. Sin argumentos arma borradores marcados `(BORRADOR)`: sirven para revisarlos, pero sin la bandeja los dos flujos cortan con un error.
+   Escribe los dos flujos, `n8n/crece/salida/AI Sales Agent Crece.json` y `n8n/crece/salida/Seguimiento Crece.json`, y la base de conocimiento en `n8n/crece/salida/kb/`. La carpeta `salida/` no se versiona. Sin argumentos arma borradores marcados `(BORRADOR)`: sirven para revisarlos, pero sin la cuenta o la bandeja los dos flujos cortan con un error. La cuenta no tiene valor por defecto.
 3. **Base de conocimiento.** Subir los archivos de `salida/kb/` a MinIO, bucket `knowledge-base`, carpeta `crece/`.
 4. **Importar.** En n8n, crear un flujo nuevo por cada JSON e importarlo con «Import from File». Nunca importarlos sobre los de MAU. Entran apagados, con los nombres `AI Sales Agent — Crece Group` y `Seguimiento por WhatsApp — Crece Group`.
 5. **Webhook de Chatwoot.** En la cuenta de Crece, en Settings → Integrations → Webhooks, agregar la URL de n8n con la ruta `/webhook/crece-chatwoot-events` y el evento «Message created». El webhook de MAU queda en la cuenta 1, como está.

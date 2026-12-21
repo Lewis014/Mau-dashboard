@@ -128,8 +128,8 @@ def test_variables_en_blanco_cuentan_como_sin_definir():
 
 
 def test_crece_lee_la_bandeja_que_se_le_da():
-    r = _revisar({"CHATWOOT_API_TOKEN": "x", "CHATWOOT_ACCOUNT_ID": "2", "CHATWOOT_INBOX_ID": "7"})
-    assert r["chatwoot"] == ["2", 7]
+    r = _revisar({"CHATWOOT_API_TOKEN": "x", "CHATWOOT_ACCOUNT_ID": "6", "CHATWOOT_INBOX_ID": "7"})
+    assert r["chatwoot"] == ["6", 7]
     assert r["chatwoot_falta"] == []
     assert r["remitente"] == "Crece Group"
     assert r["modelo"] == "claude-sonnet-4-6"
