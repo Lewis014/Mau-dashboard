@@ -730,13 +730,12 @@ function haceHoras(h) {
 }
 
 function alertaItem(x) {
-  const detalle = {
+  const detalle = ({
     trial_por_vencer: () => `Prueba ${x.dias === 0 ? '<b>vence hoy</b>' : `vence en <b>${x.dias} día${x.dias !== 1 ? 's' : ''}</b>`} (${esc(fmtDia(x.fecha))})`,
     pago_estancado: () => `Pago esperando aprobación desde hace <b>${x.dias} días</b> (${esc(fmtDia(x.fecha))})`,
     seguimiento_vencido: () => `Seguimiento para el ${esc(fmtDia(x.fecha))}: venció ${x.dias === 1 ? '<b>ayer</b>' : `hace <b>${x.dias} días</b>`}`,
-    lead_sin_atender: () => `Sin atender desde ${esc(fmtFechaHora(x.desde))} (${haceHoras(x.horas)})`
-      + (x.sin_responsable ? ' · <b>sin responsable</b>' : ''),
-  }[x.tipo]?.() ?? esc(x.tipo);
+    lead_sin_atender: () => `Sin atender desde ${esc(fmtFechaHora(x.desde))} (${haceHoras(x.horas)})`,
+  }[x.tipo]?.() ?? esc(x.tipo)) + (x.sin_responsable ? ' · <b>sin responsable</b>' : '');
   return `<button type="button" class="alerta-item" onclick="irAlerta('${esc(x.lead_id)}')">
       <div><b>${esc(x.nombre)}</b>${x.empresa ? ' · ' + esc(x.empresa) : ''}
         <code>${esc(x.telefono)}</code></div>

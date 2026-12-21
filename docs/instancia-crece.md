@@ -105,7 +105,8 @@ Cómo se comportan:
 
 - **Rastro del equipo.** Cuenta una etapa, una nota o un siguiente paso escrito por una persona. No cuenta el siguiente paso del agente ni tener responsable. Lo que el vendedor conteste directo en Chatwoot no se ve desde el dashboard: para que no salte, el lead necesita al menos su etapa.
 - **Un aviso por hecho.** «Sin atender» avisa una vez por lead y por persona: una al dueño por defecto mientras no tiene responsable, y otra a quien lo reciba si tampoco lo atiende. «Seguimiento vencido» avisa una vez por fecha: si el vendedor la mueve y se le vuelve a pasar, avisa otra vez.
-- **Sin repetir el mismo lead.** El agente anota «Confirmar la reunión» con la fecha del día en que manda la agenda. Si nadie tocó el lead, eso ya es «sin atender» y no se avisa además como vencido.
+- **Sin repetir el mismo lead.** El agente anota «Confirmar la reunión» con la fecha del día en que manda la agenda. Si nadie tocó el lead, eso ya es «sin atender» y no se avisa además como vencido. La excepción es el lead que llegó o se asignó hace más de 7 días y vuelve a escribir: «sin atender» ya no lo mira, así que sale como vencido.
+- **Cualquier lead cuenta.** «Sin atender» mira todos los leads que no son de prueba, calificados o no, igual que el reparto.
 - **Solo los últimos 7 días.** Encender las alertas en una base con historia no manda todo lo atrasado de golpe.
 - **Leads sin responsable.** Sin `ALERTAS_DUENO_DEFECTO` no le llegan a nadie, y es el caso típico del lead sin atender. El dashboard dice cuántos quedan así, y el log de arranque (`[alertas] …`) dice a quién le falta correo.
 

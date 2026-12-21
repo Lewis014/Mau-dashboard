@@ -255,10 +255,14 @@ def _atendido(p: int) -> str:
             " OR EXISTS (SELECT 1 FROM lead_notas n WHERE n.lead_id = l.lead_id))")
 
 
+# Desde cuando le toca a alguien: la llegada del lead o, si despues se asigno, la asignacion
+# (por el reparto o a mano, que mueve outcome_date). Asignar un lead de hace tres dias no
+# hace que el vendedor lleve tres dias sin atenderlo.
+_DESDE = ("GREATEST(l.captured_at, l.outcome_date, (SELECT MAX(a.asignado_at) "
+          "FROM reparto_asignaciones a WHERE a.lead_id = l.lead_id))")
+
 # El siguiente paso de un lead abierto paso su fecha. La clave del antiduplicado es esa fecha:
 # no se repite cada mañana, pero si el vendedor la mueve y se le vuelve a pasar, avisa otra vez.
-# Si «sin atender» esta encendida, aqui solo entran leads que alguien ya toco: el bot fecha su
-# «Confirmar la reunión» el mismo dia, y el lead que nadie toco ya tiene su propio aviso.
 SQL_SEGUIMIENTO = """
 SELECT l.lead_id, l.contact_name, l.wa_display_name, l.company_name, l.outcome_tags,
        NULL::text AS plan_nombre, l.siguiente_paso, l.siguiente_paso_autor,
@@ -271,10 +275,13 @@ SELECT l.lead_id, l.contact_name, l.wa_display_name, l.company_name, l.outcome_t
    AND l.siguiente_paso_fecha >= $1::date - $2::int
    AND NOT (l.outcome_tags && $3::text[])
 """
+# Con «sin atender» encendida, el lead que nadie toco queda para esa alerta: el bot fecha su
+# «Confirmar la reunión» el mismo dia, y avisar dos veces del mismo lead es ruido. Pero solo
+# si «sin atender» lo va a mirar, es decir, si esta dentro de su ventana; el que llego o se
+# asigno hace mas y vuelve a escribir no lo veria ninguna de las dos.
+SQL_SEGUIMIENTO_SIN_DOBLE = (SQL_SEGUIMIENTO + f"   AND ({_atendido(4)}\n"
+                             f"        OR {_DESDE} <= NOW() - make_interval(days => $2::int))\n")
 
-# Desde cuando le toca a alguien: la llegada del lead o, si despues se asigno, la asignacion
-# (por el reparto o a mano, que mueve outcome_date). Asignar un lead de hace tres dias no
-# hace que el vendedor lleve tres dias sin atenderlo.
 SQL_SIN_ATENDER = f"""
 SELECT l.lead_id, l.contact_name, l.wa_display_name, l.company_name, l.outcome_tags,
        NULL::text AS plan_nombre, l.siguiente_paso, l.siguiente_paso_autor,
@@ -282,10 +289,7 @@ SELECT l.lead_id, l.contact_name, l.wa_display_name, l.company_name, l.outcome_t
        d.desde,
        FLOOR(EXTRACT(EPOCH FROM NOW() - d.desde) / 3600)::int AS horas
   FROM leads_dataset l
- CROSS JOIN LATERAL (
-       SELECT GREATEST(l.captured_at, l.outcome_date,
-                       (SELECT MAX(a.asignado_at) FROM reparto_asignaciones a
-                         WHERE a.lead_id = l.lead_id)) AS desde) d
+ CROSS JOIN LATERAL (SELECT {_DESDE} AS desde) d
  WHERE l.is_test = false
    AND d.desde <= NOW() - make_interval(hours => $1::int)
    AND d.desde >  NOW() - make_interval(days => $2::int)
@@ -303,8 +307,8 @@ async def _filas(conn: asyncpg.Connection, tipo: str, hoy) -> list:
         return list(await conn.fetch(SQL_PAGO, LOCAL_TZ, hoy, ALERTAS_PAGO_DIAS))
     if tipo == "seguimiento_vencido":
         if SIN_ATENDER_HORAS:
-            return list(await conn.fetch(SQL_SEGUIMIENTO + f"   AND {_atendido(4)}\n", hoy,
-                                         VENTANA_DIAS, list(OUTCOME_CERRADO), TAG_GROUPS["estado"]))
+            return list(await conn.fetch(SQL_SEGUIMIENTO_SIN_DOBLE, hoy, VENTANA_DIAS,
+                                         list(OUTCOME_CERRADO), TAG_GROUPS["estado"]))
         return list(await conn.fetch(SQL_SEGUIMIENTO, hoy, VENTANA_DIAS, list(OUTCOME_CERRADO)))
     return list(await conn.fetch(SQL_SIN_ATENDER, SIN_ATENDER_HORAS, VENTANA_DIAS,
                                  TAG_GROUPS["estado"]))
@@ -328,13 +332,13 @@ def _alerta(r: asyncpg.Record, dueno: str) -> dict:
         "url": f"{DASHBOARD_URL}/#detail/{r['lead_id']}" if DASHBOARD_URL else None,
     }
     if r["tipo"] in MAS_VIEJA_PRIMERO:   # las dos del equipo
-        a["autor"] = r["siguiente_paso_autor"]
-    if r["tipo"] == "lead_sin_atender":
         asignado = next((t for t in (r["outcome_tags"] or []) if t in RESPONSABLES), None)
+        # Sin responsable, el aviso va al dueño por defecto, y el correo tiene que decirlo.
+        a.update({"autor": r["siguiente_paso_autor"], "sin_responsable": asignado is None})
+    if r["tipo"] == "lead_sin_atender":
         a.update({
             "horas": int(r["horas"]),
             "desde": r["desde"].isoformat(),
-            "sin_responsable": asignado is None,
             # Un aviso por lead y por persona: el que nadie tomo va una vez al dueño por
             # defecto, y si despues se asigna y tampoco se atiende, una vez a quien lo tiene.
             "clave": asignado or "sin-responsable",
@@ -408,8 +412,9 @@ def _hace_dias(n: int) -> str:
 def _detalle_equipo(a: dict) -> str:
     """Que pasa con el lead, para las dos alertas del equipo. Texto plano, sin escapar."""
     if a["tipo"] == "seguimiento_vencido":
-        return f"El siguiente paso era para el {_dia(a['fecha'])} y venció {_hace_dias(a['dias'])}"
-    detalle = f"Sin atender desde el {_local(a['desde'])} ({_hace(a['horas'])})"
+        detalle = f"El siguiente paso era para el {_dia(a['fecha'])} y venció {_hace_dias(a['dias'])}"
+    else:
+        detalle = f"Sin atender desde el {_local(a['desde'])} ({_hace(a['horas'])})"
     if a.get("sin_responsable"):
         detalle += ". No tiene responsable: asígnalo o tómalo"
     return detalle
