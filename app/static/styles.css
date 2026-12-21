@@ -931,3 +931,11 @@ main.fit .view-wrap { height: 100%; display: flex; flex-direction: column; paddi
   #brief-doc { position: absolute; left: 0; top: 0; width: 100%; padding: 24px; }
   .no-print { display: none !important; }
 }
+
+/* ══════════ Funciones del perfil ══════════
+   El perfil de la instancia apaga funciones (app/perfil.py) y app.js pone body.sin-<funcion>.
+   fn-<funcion> solo se ve con la funcion encendida; no-fn-<funcion>, solo apagada. */
+body.sin-puntaje .fn-puntaje, body.sin-plan_mau .fn-plan_mau,
+body.sin-afinidad .fn-afinidad, body.sin-feria .fn-feria { display: none !important; }
+body:not(.sin-puntaje) .no-fn-puntaje, body:not(.sin-plan_mau) .no-fn-plan_mau,
+body:not(.sin-afinidad) .no-fn-afinidad, body:not(.sin-feria) .no-fn-feria { display: none !important; }

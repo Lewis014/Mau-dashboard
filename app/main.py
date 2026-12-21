@@ -15,13 +15,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import asyncpg
 from fastapi import FastAPI, HTTPException, Depends, Query, Security
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app import db
-from app.catalog import MODULOS, LINK_TRIAL, LINK_DEMO
+from app.perfil import PERFIL, activa, datos_front, tag_groups
 from app.consumo import registrar_consumo
 from app.scoring import score_text
 from app import reparto
@@ -56,32 +56,20 @@ def parse_pares(raw: str) -> dict[str, str]:
 
 DASHBOARD_USERS = parse_pares(os.getenv("DASHBOARD_USERS", ""))
 
-# Etiquetas de lead, agrupadas por categoria. Un lead puede llevar varias a la vez y de
-# grupos distintos ("demo agendada" + "diego" + "meta"): por eso no son un enum sino un
-# text[]. Este dict es la unica fuente de verdad del backend; el orden importa porque es
+# Etiquetas de lead, agrupadas por categoria (estado, responsable, canal). Un lead puede
+# llevar varias a la vez y de grupos distintos ("demo agendada" + "diego" + "meta"): por eso
+# no son un enum sino un text[]. Las define el perfil (ETIQUETAS en app/perfiles/<id>.py),
+# que es la unica fuente de verdad del backend y del frontend; el orden importa porque es
 # el que se usa al normalizar la lista que manda la UI.
-TAG_GROUPS: dict[str, list[str]] = {
-    "estado": [
-        "lead_interesado", "llamada", "llamada_no_responde", "insistir",
-        "demo_agendada", "demo_realizada", "cotizacion", "free_trial",
-        "cliente", "perdido",
-    ],
-    "responsable": ["alyssa", "diego", "jhon"],
-    "canal": ["meta", "organico", "tiktok"],
-}
+TAG_GROUPS: dict[str, list[str]] = tag_groups()
 VALID_TAGS = {t for tags in TAG_GROUPS.values() for t in tags}
 
 # Embudo, del final hacia atras: la primera etiqueta que aparezca aqui es el "estado
-# principal" que se guarda en outcome. 'perdido' va segundo a proposito — un lead con
-# free_trial + perdido se fugo, y el modelo de la tesis tiene que contarlo como negativo.
-OUTCOME_PRIORITY = (
-    "cliente", "perdido", "free_trial", "cotizacion", "demo_realizada",
-    "demo_agendada", "llamada", "insistir", "lead_interesado", "llamada_no_responde",
-)
+# principal" que se guarda en outcome. Lo ordena cada perfil (ver la nota del de MAU).
+OUTCOME_PRIORITY = tuple(PERFIL.OUTCOME_PRIORITY)
 
 # Equivalencias de las etiquetas viejas (columna outcome de un solo valor) a las nuevas.
-# Las que no aparecen aqui conservan su slug: demo_agendada, cliente y perdido.
-OUTCOME_LEGACY = {"trial_iniciado": "free_trial", "en_seguimiento": "insistir"}
+OUTCOME_LEGACY = dict(PERFIL.OUTCOME_LEGACY)
 
 # Estado comercial que trae el sync desde mau-web, y la etiqueta que le corresponde.
 # El sync manda SOLO sobre estas tres etiquetas (PLAN_TAGS) y solo en los leads que
@@ -287,6 +275,16 @@ async def estado_fuente(conn) -> dict:
     }
 
 
+def _puede_puntuar() -> bool:
+    """El score solo corre si el perfil lo usa (el modelo se entreno con leads de MAU) y hay llave."""
+    return activa("puntaje") and bool(os.getenv("OPENAI_API_KEY"))
+
+
+def _puede_sincronizar() -> bool:
+    """El cruce con mau-web solo tiene sentido en el perfil que vende MAU, y pide su token."""
+    return activa("plan_mau") and bool(os.getenv("MAUWEB_API_TOKEN"))
+
+
 async def _tareas_diarias():
     """Pasada diaria: traer conversaciones -> puntuarlas -> estado comercial -> alertas.
 
@@ -334,7 +332,7 @@ async def _tareas_diarias():
 
         # Puntua solo los que tienen conversion_prob NULL: los nuevos y aquellos cuyo
         # transcript cambio (el upsert del backfill se lo acaba de anular).
-        if os.getenv("OPENAI_API_KEY"):
+        if _puede_puntuar():
             try:
                 s = await _en_hilo(lambda: correr_scoring(
                     argparse.Namespace(all=False, only_lead=None, dry_run=False,
@@ -345,7 +343,7 @@ async def _tareas_diarias():
             except Exception as e:  # noqa: BLE001 — OpenAI caido, modelo ausente...
                 print(f"[scoring] fallo: {e}", flush=True)
 
-        if os.getenv("MAUWEB_API_TOKEN"):
+        if _puede_sincronizar():
             try:
                 async with db.get_pool().acquire() as conn:
                     r = await sincronizar(conn)
@@ -516,10 +514,56 @@ def check_auth(creds: Optional[HTTPAuthorizationCredentials] = Security(bearer_s
     )
 
 
+# Columnas de leads_dataset que no agrega ningun ALTER del arranque: las del DDL de
+# CONTEXTO_TESIS.md mas `transcript`, que el backfill escribe y aquel DDL no traia. En la base
+# de MAU la tabla ya existe y esto no hace nada (IF NOT EXISTS mira solo el nombre de la tabla).
+SQL_TABLA_BASE = """
+CREATE TABLE IF NOT EXISTS leads_dataset (
+  lead_id              varchar(255) PRIMARY KEY,
+  session_id           varchar(255),
+  contact_name         text,
+  email                text,
+  company_name         text,
+  tax_id               text,
+  wa_display_name      text,
+  industry             text,
+  segmento             text,
+  num_rucs             integer,
+  volumen_comprobantes integer,
+  modulos_interes      text[],
+  solucion_actual      text,
+  objecion             text,
+  urgencia             text,
+  pidio_demo           boolean,
+  dolor_principal      text,
+  canal                text DEFAULT 'whatsapp',
+  message_count        integer,
+  was_debounced        boolean,
+  tipo_lead            text,
+  ticket_estimado      text,
+  qualified            boolean,
+  transcript           text,
+  outcome              text DEFAULT 'nuevo',
+  outcome_date         timestamptz,
+  outcome_source       text,
+  captured_at          timestamptz DEFAULT now(),
+  updated_at           timestamptz DEFAULT now(),
+  is_test              boolean NOT NULL DEFAULT false
+)
+"""
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await db.create_pool()
     pool = db.get_pool()
+    # Tabla base, para una instancia con base nueva (otro perfil). En la base de MAU ya existe
+    # y esto no hace nada: alli la crearon el flujo n8n y migraciones sueltas, y ningun script
+    # la creaba desde cero. Lleva solo las columnas que nadie mas agrega; las demas las suman
+    # los ALTER de abajo, y las del flujo n8n de cada perfil, su propia migracion.
+    await pool.execute(SQL_TABLA_BASE)
+    for ddl in PERFIL.COLUMNAS_PROPIAS:
+        await pool.execute(f"ALTER TABLE leads_dataset ADD COLUMN IF NOT EXISTS {ddl}")
     # Asegura la columna del score ML (idempotente) para que la lista y el scoring la usen.
     await pool.execute("ALTER TABLE leads_dataset ADD COLUMN IF NOT EXISTS conversion_prob real")
     # Etiquetas multiples. El GIN es para el operador @> del filtro de la tabla de leads.
@@ -746,7 +790,9 @@ async def lifespan(app: FastAPI):
            AND outcome = ANY($2::text[])
         """,
         json.dumps(OUTCOME_LEGACY),
-        list(OUTCOME_LEGACY) + ["demo_agendada", "cliente", "perdido"],
+        # Solo las que dan una etiqueta del perfil: en otro negocio 'demo_agendada' no existe.
+        [o for o in list(OUTCOME_LEGACY) + ["demo_agendada", "cliente", "perdido"]
+         if OUTCOME_LEGACY.get(o, o) in VALID_TAGS],
     )
 
     # Como escribe y consulta el lead, del extractor (app/backfill.py). Son dos dimensiones
@@ -903,10 +949,10 @@ async def lifespan(app: FastAPI):
     if SYNC_PLANES_HORA >= 0:
         tarea_sync = asyncio.create_task(_tareas_diarias())
         pasos = [n for n, ok in (("backfill", os.getenv("ANTHROPIC_API_KEY")),
-                                 ("scoring", os.getenv("OPENAI_API_KEY")),
-                                 ("sync-planes", os.getenv("MAUWEB_API_TOKEN")),
+                                 ("scoring", _puede_puntuar()),
+                                 ("sync-planes", _puede_sincronizar()),
                                  ("alertas", True)) if ok]
-        print(f"[diario] programado a las {SYNC_PLANES_HORA:02d}:00 {LOCAL_TZ} "
+        print(f"[diario] perfil {PERFIL.ID}: programado a las {SYNC_PLANES_HORA:02d}:00 {LOCAL_TZ} "
               f"-> {' > '.join(pasos)}", flush=True)
     else:
         print("[diario] desactivado (SYNC_PLANES_HORA=-1)", flush=True)
@@ -1041,9 +1087,33 @@ async def health():
     return {"status": "ok"}
 
 
+def index_html() -> str:
+    """index.html con la marca y el perfil de esta instancia.
+
+    La marca va escrita en el HTML (titulo, barra lateral, login) y no se pide despues por
+    JS: asi la pantalla de Crece no enseña «MAU» medio segundo antes de cambiar. El perfil va
+    como window.PERFIL antes de app.js, que lo lee al cargar para armar etiquetas y filtros.
+    """
+    with open(os.path.join(STATIC_DIR, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    marca = PERFIL.MARCA
+    for clave in ("titulo", "nombre", "sub", "resumen"):
+        html = html.replace("{{MARCA_" + clave.upper() + "}}", _html_escape(marca[clave]))
+    # </ dentro de un <script> lo cerraria antes de tiempo; \u003c es el mismo caracter.
+    perfil_js = json.dumps(datos_front(), ensure_ascii=False).replace("<", "\\u003c")
+    return html.replace("<!--PERFIL-->", f"<script>window.PERFIL = {perfil_js};</script>")
+
+
+def _html_escape(texto: str) -> str:
+    return (texto.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;"))
+
+
 @app.get("/")
 async def root():
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+    # no-cache por lo mismo que los estaticos (_Estaticos): tras un despliegue, la pagina
+    # vieja pediria el app.js nuevo con el perfil de antes.
+    return HTMLResponse(index_html(), headers={"Cache-Control": "no-cache"})
 
 
 class _Estaticos(StaticFiles):
@@ -1747,51 +1817,18 @@ async def update_siguiente_paso(lead_id: str, body: SiguientePasoBody,
             "siguiente_paso_fecha": fecha, "siguiente_paso_autor": usuario if texto else None}
 
 
-def _es_lead_grande(lead: dict) -> bool:
-    """Regla de negocio: lead mediano/grande (>10 RUCs, >=1000 comprobantes o pidió demo)."""
-    rucs = lead.get("num_rucs") or 0
-    vol = lead.get("volumen_comprobantes") or 0
-    return bool(lead.get("pidio_demo")) or rucs > 10 or vol >= 1000
-
-
 def build_brief(lead: dict, ultima_nota: Optional[dict] = None) -> dict:
     """Arma el brief por plantilla + reglas, sin LLM. Devuelve un documento estructurado
     (secciones clave-valor) que el frontend renderiza y exporta a PDF.
+
+    Lo que depende del negocio (perfil, contexto, modulos y la accion sugerida) lo arma el
+    perfil (ficha_brief); aqui va lo comun a todos.
 
     El seguimiento y la ultima nota van dentro a proposito: si no salieran aqui, habria que
     abrir otra pantalla antes de cada llamada y los campos se abandonarian en dos semanas.
     """
     nombre = lead.get("contact_name") or lead.get("wa_display_name") or f"+{lead.get('lead_id', '')}"
-
-    perfil: list[dict] = []
-    if lead.get("segmento"):
-        perfil.append({"label": "Segmento", "value": str(lead["segmento"])})
-    if lead.get("industry"):
-        perfil.append({"label": "Industria", "value": str(lead["industry"])})
-    if lead.get("num_rucs"):
-        perfil.append({"label": "N° de RUCs", "value": str(lead["num_rucs"])})
-    if lead.get("volumen_comprobantes"):
-        perfil.append({"label": "Volumen", "value": f"{lead['volumen_comprobantes']} comprobantes/mes"})
-
-    contexto: list[dict] = []
-    if lead.get("solucion_actual"):
-        contexto.append({"label": "Solución actual", "value": str(lead["solucion_actual"])})
-    if lead.get("dolor_principal"):
-        contexto.append({"label": "Dolor principal", "value": str(lead["dolor_principal"])})
-    if lead.get("objecion") and lead["objecion"] != "ninguna":
-        contexto.append({"label": "Objeción a manejar", "value": str(lead["objecion"])})
-    if lead.get("urgencia"):
-        contexto.append({"label": "Urgencia", "value": str(lead["urgencia"])})
-    if lead.get("pidio_demo"):
-        contexto.append({"label": "Pidió demo", "value": "Sí"})
-
-    modulos = [{"nombre": MODULOS[m]["nombre"], "desc": MODULOS[m]["desc"]}
-               for m in (lead.get("modulos_interes") or []) if m in MODULOS]
-
-    if _es_lead_grande(lead):
-        siguiente = {"accion": "Agendar demo de 45 minutos", "link": LINK_DEMO}
-    else:
-        siguiente = {"accion": "Invitar a la prueba gratuita", "link": LINK_TRIAL}
+    ficha = PERFIL.ficha_brief(lead)
 
     # El seguimiento que escribio el equipo. No se mezcla con `siguiente_paso` de arriba,
     # que es una sugerencia derivada del tamaño del lead: uno es lo que alguien decidio
@@ -1828,10 +1865,10 @@ def build_brief(lead: dict, ultima_nota: Optional[dict] = None) -> dict:
         },
         "conversion_prob": lead.get("conversion_prob"),
         "qualified": bool(lead.get("qualified")),
-        "perfil": perfil,
-        "contexto": contexto,
-        "modulos": modulos,
-        "siguiente_paso": siguiente,
+        "perfil": ficha["perfil"],
+        "contexto": ficha["contexto"],
+        "modulos": ficha["modulos"],
+        "siguiente_paso": ficha["siguiente_paso"],
     }
 
 
@@ -1904,6 +1941,8 @@ async def sync_planes(_=Depends(check_auth)):
     """
     from app.sync_planes import sincronizar
 
+    if not activa("plan_mau"):
+        raise HTTPException(status_code=404, detail="Esta instancia no se cruza con MAU")
     try:
         async with db.get_pool().acquire() as conn:
             return await sincronizar(conn)
@@ -1927,6 +1966,8 @@ async def alertas_preview(_=Depends(check_auth)):
 @app.post("/api/leads/{lead_id}/score")
 async def score_lead(lead_id: str, _=Depends(check_auth)):
     """Puntua el transcript del lead con el modelo y guarda conversion_prob."""
+    if not activa("puntaje"):
+        raise HTTPException(status_code=404, detail="Esta instancia no usa el score")
     pool = db.get_pool()
     row = await pool.fetchrow("SELECT transcript FROM leads_dataset WHERE lead_id = $1", lead_id)
     if not row:
@@ -1962,11 +2003,15 @@ REPARTO_CAPACIDAD = int(os.getenv("REPARTO_CAPACIDAD", "0"))
 # distincion importa: llevar un lead y estar en la cola de reparto no son lo mismo. Jhon es
 # administrador, no vendedor — puede quedarse con un lead puntual (por eso sigue siendo una
 # etiqueta valida), pero no le toca su parte del lote.
-# El defecto son los vendedores de hoy; la variable existe para cuando el equipo crezca.
-# OJO: sumar a alguien nuevo pide ademas anadirlo a TAG_GROUPS aqui y en app/static/app.js,
-# porque de ahi salen la etiqueta, su color y los filtros.
+# El defecto es el del perfil (REPARTO_VENDEDORES; si no lo trae, todos los responsables); la
+# variable existe para cuando el equipo crezca.
+# OJO: sumar a alguien nuevo pide ademas anadirlo a las etiquetas del perfil (grupo
+# responsable en app/perfiles/<id>.py), porque de ahi salen la etiqueta, su color y los filtros.
 REPARTO_VENDEDORES = [v.strip().lower() for v in
-                      os.getenv("REPARTO_VENDEDORES", "alyssa,diego").split(",") if v.strip()]
+                      os.getenv("REPARTO_VENDEDORES",
+                                getattr(PERFIL, "REPARTO_VENDEDORES",
+                                        ",".join(TAG_GROUPS["responsable"]))).split(",")
+                      if v.strip()]
 
 # Un lead cerrado ya no se reparte: no queda nada que trabajar en el.
 OUTCOME_CERRADO = ("cliente", "perdido")
@@ -1980,7 +2025,8 @@ class RepartoItem(BaseModel):
     afinidad: Optional[float] = None   # solo con metodo afinidad: a(lead, vendedor) vista
 
 
-METODOS = (reparto.METODO, afinidad.METODO)
+# Afinidad solo si el perfil la usa: sus dimensiones (segmento, modulos, RUCs...) son de MAU.
+METODOS = (reparto.METODO,) + ((afinidad.METODO,) if activa("afinidad") else ())
 
 
 class RepartoBody(BaseModel):
@@ -2050,9 +2096,14 @@ async def _candidatos_reparto(conn, limite: int) -> list[dict]:
     Se excluyen los que YA tienen responsable: reasignar por lotes le quitaria a alguien un
     lead que quiza ya trabajo, y ninguna cartera seria estable. Sin conversion_prob no hay
     ranking que repartir, asi que esos tampoco entran — primero hay que puntuarlos.
+
+    En un perfil sin score (el modelo es de MAU y no sirve para otro negocio) entran todos y
+    van por orden de llegada, el mas antiguo primero: es el que mas lleva esperando.
     """
+    filtro, orden = (("AND conversion_prob IS NOT NULL", "conversion_prob DESC, lead_id")
+                     if activa("puntaje") else ("", "captured_at ASC NULLS LAST, lead_id"))
     filas = await conn.fetch(
-        """
+        f"""
         SELECT lead_id, contact_name, company_name, wa_display_name, conversion_prob,
                outcome, outcome_tags, captured_at,
                -- Features del lead: sin ellas el reparto por afinidad no tiene con que
@@ -2061,10 +2112,10 @@ async def _candidatos_reparto(conn, limite: int) -> list[dict]:
                objecion, solucion_actual, estilo_consulta, dominio_tecnico
           FROM leads_dataset
          WHERE is_test = false
-           AND conversion_prob IS NOT NULL
+           {filtro}
            AND outcome <> ALL($1::text[])
            AND NOT (outcome_tags && $2::text[])
-         ORDER BY conversion_prob DESC, lead_id
+         ORDER BY {orden}
          LIMIT $3
         """,
         list(OUTCOME_CERRADO), TAG_GROUPS["responsable"], limite,
@@ -2103,7 +2154,8 @@ async def reparto_preview(
     if metodo == afinidad.METODO:
         plan = afinidad.reparto(candidatos, equipo, perfiles, capacidad=huecos, inicio=inicio)
     else:
-        plan = reparto.serpiente(candidatos, equipo, capacidad=huecos, inicio=inicio)
+        plan = reparto.serpiente(candidatos, equipo, capacidad=huecos, inicio=inicio,
+                                 por_score=activa("puntaje"))
 
     # Los datos del lead viajan pegados al plan para que la tabla se pinte sin un segundo
     # viaje: el algoritmo por si solo devuelve ids, que no se pueden enseñar a nadie.

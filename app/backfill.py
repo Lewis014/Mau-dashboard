@@ -14,7 +14,9 @@ Decisiones del doc de tesis que respeta:
   - Anti-alucinacion: num_rucs / volumen_comprobantes solo si el lead dio cifra explicita.
   - Filtra sesiones con < 2 turnos humanos sustantivos (basura tipo "Hola"/"Hola").
   - Upsert preserva columnas manuales (outcome_tags, outcome*, captured_at, is_test) y las del flujo n8n.
-  - Marca el lead de prueba conocido (51934226756) como is_test.
+  - Marca como is_test los leads de prueba del perfil (TEST_LEADS).
+  - El prompt, el esquema de extraccion y el upsert son del negocio: salen del perfil de la
+    instancia (app/perfiles/<PERFIL>.py). Este archivo solo los usa.
 
 Uso (dentro del contenedor del dashboard):
     docker compose exec dashboard python -m app.backfill                 # Chatwoot
@@ -46,11 +48,12 @@ import asyncpg
 import anthropic
 
 from app.consumo import registrar_consumo
+from app.perfil import PERFIL
 
 # ── Constantes de negocio ────────────────────────────────────────────────────
 
-SESSION_PREFIX = "sales-bot-"
-TEST_LEADS = {"51934226756"}          # primer lead capturado (Douglas / correo de Piero)
+SESSION_PREFIX = PERFIL.SESSION_PREFIX
+TEST_LEADS = PERFIL.TEST_LEADS
 MIN_SUBSTANTIVE_HUMAN_TURNS = 2       # filtro anti-basura
 SUBSTANTIVE_MIN_CHARS = 15            # un turno humano "cuenta" si supera esto
 
@@ -61,108 +64,16 @@ CHATWOOT_ACCOUNT = os.getenv("CHATWOOT_ACCOUNT_ID", "1")
 CHATWOOT_INBOX = int(os.getenv("CHATWOOT_INBOX_ID", "1"))
 CHATWOOT_TOKEN = os.getenv("CHATWOOT_API_TOKEN", "")
 
-# Como escribe y consulta el lead. Salen del texto libre, no de sus respuestas al bot: la
-# prueba de 30 (10/09/2026) mostro que sin esa distincion el modelo clasificaba a cualquiera
-# que contestara dos palabras. De aqui salen dos dimensiones del reparto por afinidad
-# (app/afinidad.py); ver docs/reparto-metodo-2-afinidad.md.
-ESTILO_REGLAS = (
-    "- La primera linea del LEAD suele ser la plantilla del anuncio de Meta (\"Hola, soy un "
-    "estudio contable...\"): NO la escribio el, no cuenta para nada.\n"
-    "- 'estilo_consulta' y 'dominio_tecnico' se juzgan SOLO por lo que el lead pregunta o "
-    "cuenta por iniciativa propia. Contestar a una pregunta del BOT (un nombre, 'Todos', "
-    "'Manual', una cifra) NO es consultar: si eso es todo lo que hay, deja null.\n"
-    "- 'dominio_tecnico' es 'alto' solo con vocabulario tecnico explicito (SIRE, PLE, "
-    "credito fiscal, libros electronicos, integracion, API). En cualquier otro caso null: "
-    "'bajo' no aporta nada y hoy se lo llevaria cualquiera que escriba dos palabras."
-)
-
-ESTILO_PROPS = {
-    "estilo_consulta": {
-        "type": ["string", "null"],
-        "enum": ["directo", "explorador", None],
-        "description": ("Como consulta el lead POR INICIATIVA PROPIA. 'directo': formulo una "
-                        "pregunta o peticion concreta (precio, demo, requisitos, si se integra "
-                        "con X, como funciona). 'explorador': pidio que le contaran o explicaran "
-                        "sin concretar ('cuentame de todo', 'mas informacion', 'que ofrecen'). "
-                        "null: no pregunto nada por su cuenta, solo respondio al bot."),
-    },
-    "dominio_tecnico": {
-        "type": ["string", "null"],
-        "enum": ["alto", None],
-        "description": ("'alto' SOLO si el lead uso vocabulario contable o tecnico especifico "
-                        "(SIRE, PLE, credito fiscal, libros electronicos, detracciones, "
-                        "integracion, API, XML). En cualquier otro caso null."),
-    },
-}
-
-SYSTEM_PROMPT = (
-    "Eres un analista de datos de Contatech. MAU es el asistente contable virtual "
-    "B2B (Peru/LATAM) que vende 3 modulos: COMUNICA (notificaciones SUNAT multi-RUC), "
-    "VALIDA (validacion masiva de comprobantes) y PROCESA (registro contable automatico "
-    "con integracion a CONCAR/EXIGE/Contasis/Starsoft/Odoo).\n\n"
-    "Recibiras la transcripcion de una conversacion real de WhatsApp entre un lead y el "
-    "equipo de ventas (turnos LEAD, BOT y AGENTE humano). Extrae UNICAMENTE las features "
-    "estructuradas respaldadas por el texto. Reglas estrictas:\n"
-    "- NUNCA inventes ni infieras numeros. 'num_rucs' y 'volumen_comprobantes' solo se "
-    "llenan si el lead dio una cifra explicita; si no, dejalos en null.\n"
-    "- Usa unicamente los valores permitidos en cada enum; si no aplica o no se sabe, deja null.\n"
-    "- 'dolor_principal' e 'industry' son texto libre corto (<= 8 palabras), solo si el lead lo expreso.\n"
-    "- 'pidio_demo' es true solo si el lead pidio explicitamente una demo/reunion/llamada.\n"
-    "- 'qualified' es un heuristico: true si el lead mostro intencion real (dio datos de "
-    "contacto, pidio precio/demo, describio su operacion). No es el resultado de venta.\n"
-    + ESTILO_REGLAS
-)
-
-EXTRACT_TOOL = {
-    "name": "registrar_lead",
-    "description": "Registra las features estructuradas extraidas de la conversacion del lead.",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "contact_name": {"type": ["string", "null"], "description": "Nombre de la persona, si lo dio."},
-            "email": {"type": ["string", "null"]},
-            "company_name": {"type": ["string", "null"], "description": "Razon social o nombre comercial, si lo dio."},
-            "tax_id": {"type": ["string", "null"], "description": "RUC (11 digitos) SOLO si el lead lo escribio."},
-            "industry": {"type": ["string", "null"], "description": "Rubro/sector, texto corto, solo si se menciona."},
-            "segmento": {
-                "type": ["string", "null"],
-                "enum": ["independiente", "estudio", "empresa", None],
-                "description": "Contador independiente, estudio contable, o empresa.",
-            },
-            "num_rucs": {"type": ["integer", "null"], "description": "Cantidad de RUCs que maneja. SOLO si dio numero explicito."},
-            "volumen_comprobantes": {"type": ["integer", "null"], "description": "Comprobantes/mes. SOLO si dio numero explicito."},
-            "modulos_interes": {
-                "type": "array",
-                "items": {"type": "string", "enum": ["comunica", "valida", "procesa"]},
-                "description": "Modulos por los que el lead mostro interes. Vacio si ninguno claro.",
-            },
-            "solucion_actual": {
-                "type": ["string", "null"],
-                "enum": ["manual", "concar", "exige", "contasis", "starsoft", "odoo", "otro", "ninguno", None],
-                "description": "Que usa hoy el lead.",
-            },
-            "objecion": {
-                "type": ["string", "null"],
-                "enum": ["precio", "tiene_personal", "integracion", "pensarlo", "ninguna", None],
-            },
-            "urgencia": {"type": ["string", "null"], "enum": ["alta", "media", "baja", None]},
-            "pidio_demo": {"type": "boolean"},
-            "dolor_principal": {"type": ["string", "null"], "description": "Problema concreto que expreso el lead, texto corto."},
-            "tipo_lead": {"type": ["string", "null"], "description": "Juicio cualitativo libre del agente (ej. 'caliente', 'curioso')."},
-            "ticket_estimado": {"type": ["string", "null"], "description": "Estimacion de ticket si se infiere del contexto, ej. '< S/300/mes'."},
-            "qualified": {"type": "boolean"},
-            **ESTILO_PROPS,
-        },
-        "required": ["modulos_interes", "pidio_demo", "qualified"],
-    },
-}
-
-FEATURE_COLS = [
-    "contact_name", "email", "company_name", "tax_id", "industry", "segmento",
-    "num_rucs", "volumen_comprobantes", "modulos_interes", "solucion_actual",
-    "objecion", "urgencia", "pidio_demo", "dolor_principal", "tipo_lead",
-    "ticket_estimado", "qualified", "estilo_consulta", "dominio_tecnico",
-]
+# Lo que depende del negocio vive en el perfil (app/perfiles/<PERFIL>.py): que le dice el
+# prompt al modelo, que campos extrae y como se guardan. Ver app/perfiles/mau.py.
+SYSTEM_PROMPT = PERFIL.SYSTEM_PROMPT
+EXTRACT_TOOL = PERFIL.EXTRACT_TOOL
+FEATURE_COLS = PERFIL.FEATURE_COLS
+UPSERT_SQL = PERFIL.UPSERT_SQL
+# Estilo del lead: lo usan app/estilo_leads.py y el reparto por afinidad. Un perfil sin
+# afinidad no los trae.
+ESTILO_REGLAS = getattr(PERFIL, "ESTILO_REGLAS", "")
+ESTILO_PROPS = getattr(PERFIL, "ESTILO_PROPS", {})
 
 
 # ── Fuente Chatwoot (API) ────────────────────────────────────────────────────
@@ -404,7 +315,7 @@ def extract_features(client: anthropic.Anthropic, transcript: str) -> tuple[dict
         max_tokens=1024,
         system=SYSTEM_PROMPT,
         tools=[EXTRACT_TOOL],
-        tool_choice={"type": "tool", "name": "registrar_lead"},
+        tool_choice={"type": "tool", "name": EXTRACT_TOOL["name"]},
         messages=[{"role": "user", "content": f"Transcripcion:\n\n{transcript}"}],
     )
     consumo = {
@@ -414,14 +325,15 @@ def extract_features(client: anthropic.Anthropic, transcript: str) -> tuple[dict
         "duracion_ms": round((time.perf_counter() - t0) * 1000),
     }
     for block in msg.content:
-        if block.type == "tool_use" and block.name == "registrar_lead":
+        if block.type == "tool_use" and block.name == EXTRACT_TOOL["name"]:
             return dict(block.input), consumo
-    raise RuntimeError("El modelo no devolvio tool_use registrar_lead")
+    raise RuntimeError(f"El modelo no devolvio tool_use {EXTRACT_TOOL['name']}")
 
 
 def normalize(features: dict, *, message_count: int) -> dict:
     out: dict[str, Any] = {col: features.get(col) for col in FEATURE_COLS}
-    out["modulos_interes"] = out.get("modulos_interes") or []
+    for col in PERFIL.COLUMNAS_LISTA:
+        out[col] = out.get(col) or []
     out["pidio_demo"] = bool(out.get("pidio_demo"))
     out["qualified"] = bool(out.get("qualified"))
     out["message_count"] = message_count
@@ -431,75 +343,13 @@ def normalize(features: dict, *, message_count: int) -> dict:
 
 # ── Upsert ───────────────────────────────────────────────────────────────────
 
-UPSERT_SQL = """
-INSERT INTO leads_dataset (
-    lead_id, session_id,
-    contact_name, email, company_name, tax_id, industry, segmento,
-    num_rucs, volumen_comprobantes, modulos_interes, solucion_actual,
-    objecion, urgencia, pidio_demo, dolor_principal, tipo_lead,
-    ticket_estimado, qualified, message_count, canal, transcript, is_test,
-    estilo_consulta, dominio_tecnico,
-    captured_at, updated_at
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-    $17, $18, $19, $20, $21, $22, $23, $24, $25,
-    COALESCE(to_timestamp($26), NOW()), NOW()
-)
-ON CONFLICT (lead_id) DO UPDATE SET
-    -- Identidad y juicios del agente: el flujo n8n en vivo es autoritativo.
-    session_id           = COALESCE(NULLIF(EXCLUDED.session_id, ''), leads_dataset.session_id),
-    contact_name         = COALESCE(NULLIF(EXCLUDED.contact_name, ''), leads_dataset.contact_name),
-    email                = COALESCE(NULLIF(EXCLUDED.email, ''), leads_dataset.email),
-    company_name         = COALESCE(NULLIF(EXCLUDED.company_name, ''), leads_dataset.company_name),
-    tax_id               = COALESCE(NULLIF(EXCLUDED.tax_id, ''), leads_dataset.tax_id),
-    industry             = COALESCE(NULLIF(EXCLUDED.industry, ''), leads_dataset.industry),
-    tipo_lead            = COALESCE(NULLIF(EXCLUDED.tipo_lead, ''), leads_dataset.tipo_lead),
-    ticket_estimado      = COALESCE(NULLIF(EXCLUDED.ticket_estimado, ''), leads_dataset.ticket_estimado),
-    qualified            = EXCLUDED.qualified OR COALESCE(leads_dataset.qualified, false),
-    -- Features analiticas nuevas: el backfill es la UNICA fuente -> sobrescribe.
-    segmento             = EXCLUDED.segmento,
-    num_rucs             = EXCLUDED.num_rucs,
-    volumen_comprobantes = EXCLUDED.volumen_comprobantes,
-    modulos_interes      = EXCLUDED.modulos_interes,
-    solucion_actual      = EXCLUDED.solucion_actual,
-    objecion             = EXCLUDED.objecion,
-    urgencia             = EXCLUDED.urgencia,
-    pidio_demo           = EXCLUDED.pidio_demo,
-    dolor_principal      = EXCLUDED.dolor_principal,
-    -- COALESCE y no asignacion directa: si esta pasada no vio texto libre (null) pero la de
-    -- app/estilo_leads.py si lo vio, borrarlo seria perder trabajo ya hecho.
-    estilo_consulta      = COALESCE(EXCLUDED.estilo_consulta, leads_dataset.estilo_consulta),
-    dominio_tecnico      = COALESCE(EXCLUDED.dominio_tecnico, leads_dataset.dominio_tecnico),
-    message_count        = EXCLUDED.message_count,
-    canal                = COALESCE(NULLIF(EXCLUDED.canal, ''), leads_dataset.canal),
-    transcript           = EXCLUDED.transcript,
-    -- Si la conversacion cambio, el score viejo se calculo con un texto incompleto y ya no
-    -- vale: se anula para que score_leads (que busca justo los NULL) lo recalcule solo. Sin
-    -- esto el porcentaje se quedaba viejo para siempre y sin forma de saber cuales.
-    conversion_prob      = CASE WHEN leads_dataset.transcript IS DISTINCT FROM EXCLUDED.transcript
-                                THEN NULL ELSE leads_dataset.conversion_prob END,
-    is_test              = leads_dataset.is_test OR EXCLUDED.is_test,
-    updated_at           = NOW()
--- NO se tocan: outcome_tags, outcome (derivado de ellas), outcome_date, outcome_source,
--- siguiente_paso* ni captured_at — son el trabajo manual del dashboard;
--- tampoco lead_notas, que es una tabla aparte y muere con el lead (ON DELETE CASCADE);
--- ni las columnas del flujo n8n (interest, domain, score, meet_url, utm_*, job_title...).
--- captured_at solo se fija en el INSERT (contacto que n8n nunca registro): se usa la
--- fecha del primer mensaje real, no NOW(), para no inventar un pico de captacion hoy.
-"""
-
-
 async def upsert_lead(conn: asyncpg.Connection, lead_id: str, session_id: str,
                       data: dict, transcript: str, first_ts: Optional[float]) -> None:
+    """UPSERT_SQL del perfil, con sus parametros en el orden que el perfil fija."""
     await conn.execute(
         UPSERT_SQL,
-        lead_id, session_id,
-        data["contact_name"], data["email"], data["company_name"], data["tax_id"],
-        data["industry"], data["segmento"], data["num_rucs"], data["volumen_comprobantes"],
-        data["modulos_interes"], data["solucion_actual"], data["objecion"], data["urgencia"],
-        data["pidio_demo"], data["dolor_principal"], data["tipo_lead"], data["ticket_estimado"],
-        data["qualified"], data["message_count"], data["canal"], transcript,
-        lead_id in TEST_LEADS, data["estilo_consulta"], data["dominio_tecnico"], first_ts,
+        *PERFIL.upsert_args(lead_id, session_id, data, transcript,
+                            lead_id in TEST_LEADS, first_ts),
     )
 
 
@@ -570,9 +420,9 @@ async def process_one(args, conn, client, lead_id, transcript, total, substantiv
         # Despues del upsert y no antes: la fila apunta al lead, y uno recien llegado aun no
         # existiria en la tabla.
         await registrar_consumo(conn, "extraccion", lead_id, getattr(args, "origen", "cli"), consumo)
-        mods = ",".join(data["modulos_interes"]) or "-"
-        print(f"[ok  ] {lead_id}{tag}  msgs={total}  seg={data['segmento'] or '-'}  "
-              f"rucs={data['num_rucs']}  mods={mods}  qual={data['qualified']}")
+        mods = ",".join(data.get("modulos_interes") or []) or "-"
+        print(f"[ok  ] {lead_id}{tag}  msgs={total}  seg={data.get('segmento') or '-'}  "
+              f"rucs={data.get('num_rucs')}  mods={mods}  qual={data['qualified']}")
     c["ok"] += 1
 
 

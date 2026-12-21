@@ -35,6 +35,7 @@ from typing import Optional
 import asyncpg
 
 from app import correo
+from app.perfil import PERFIL, activa
 from app.main import (FUENTE_MUDA_HORAS, LOCAL_TZ, SYNC_PLANES_HORA, TAG_GROUPS,
                       _tz_local, estado_fuente, hoy_local, parse_pares)
 
@@ -51,6 +52,10 @@ DASHBOARD_URL = os.getenv("DASHBOARD_URL", "").rstrip("/")
 ALERTAS_CORREOS = parse_pares(os.getenv("ALERTAS_CORREOS", ""))
 
 TIMEOUT = 30
+
+# Marca de los correos y mensajes: la del perfil de la instancia.
+NOMBRE = PERFIL.MARCA["nombre"]
+SUB = PERFIL.MARCA["sub"]
 
 RESPONSABLES = set(TAG_GROUPS["responsable"])
 
@@ -153,8 +158,11 @@ async def evaluar(conn: asyncpg.Connection) -> dict:
     primer paso del envio real.
     """
     hoy = hoy_local()
-    filas = list(await conn.fetch(SQL_TRIAL, LOCAL_TZ, hoy, ALERTAS_TRIAL_DIAS))
-    filas += list(await conn.fetch(SQL_PAGO, LOCAL_TZ, hoy, ALERTAS_PAGO_DIAS))
+    filas = []
+    # Las dos reglas leen el plan de la cuenta en MAU: sin ese cruce no hay nada que evaluar.
+    if activa("plan_mau"):
+        filas += list(await conn.fetch(SQL_TRIAL, LOCAL_TZ, hoy, ALERTAS_TRIAL_DIAS))
+        filas += list(await conn.fetch(SQL_PAGO, LOCAL_TZ, hoy, ALERTAS_PAGO_DIAS))
 
     alertas, sin_dueno = [], 0
     for r in filas:
@@ -217,7 +225,7 @@ def _pie(datos: dict) -> str:
     configuracion no vale: quien recibe el aviso no lee el .env.
     """
     u = datos["umbrales"]
-    return (f"Aviso automático de MAU: pruebas que vencen en {u['trial_dias']} días o menos, "
+    return (f"Aviso automático de {NOMBRE}: pruebas que vencen en {u['trial_dias']} días o menos, "
             f"y pagos que llevan {u['pago_dias']} días o más sin aprobarse.\n"
             "Te llega a ti porque figuras como responsable de estos leads en el dashboard.")
 
@@ -228,7 +236,7 @@ def formatear(datos: dict, alertas: list[dict], dueno: str) -> str:
     Un solo mensaje con los leads de todos no tiene destinatario: en un grupo de cuatro,
     cada uno da por hecho que lo mira otro. Por eso se reparte por responsable.
     """
-    partes = [f"*MAU · {len(alertas)} por atender — {hoy_local().isoformat()}*"]
+    partes = [f"*{NOMBRE} · {len(alertas)} por atender — {hoy_local().isoformat()}*"]
     for tipo, titulo in TIPOS.items():
         del_tipo = [a for a in alertas if a["tipo"] == tipo]
         if del_tipo:
@@ -247,7 +255,7 @@ def _asunto(alertas: list[dict]) -> str:
         trozos.append(f"{t} prueba{'s' if t != 1 else ''} por vencer")
     if p:
         trozos.append(f"{p} pago{'s' if p != 1 else ''} sin aprobar")
-    return "MAU · " + " y ".join(trozos)
+    return f"{NOMBRE} · " + " y ".join(trozos)
 
 
 def _cuantos(n: int, html: bool = False) -> str:
@@ -317,9 +325,9 @@ def html_correo(datos: dict, alertas: list[dict], dueno: str) -> str:
             )
     return (
         '<div style="max-width:600px;margin:0 auto;padding:24px;background:#ffffff">'
-        '<div style="font:800 20px Georgia,serif;color:#1e3a8a">MAU</div>'
+        f'<div style="font:800 20px Georgia,serif;color:#1e3a8a">{_esc(NOMBRE)}</div>'
         '<div style="font:10px/1.4 Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;'
-        'color:#64748b;margin-bottom:20px">Lead Scoring · Contatech</div>'
+        f'color:#64748b;margin-bottom:20px">{_esc(SUB)}</div>'
         f'<p style="font:15px/1.6 Arial,sans-serif;color:#1e293b">Hola <b>{_esc(dueno.capitalize())}</b>: '
         f'{_cuantos(len(alertas), html=True)} que hagas algo hoy.</p>'
         + "".join(bloques) +
@@ -515,10 +523,10 @@ def _mensaje_fuente(tipo: str, f: dict) -> tuple[str, str, str]:
             "  3. El token de WhatsApp del inbox (caduca) y el workflow de n8n.",
         ]
 
-    pie = (f"Aviso técnico automático de MAU. Salta cuando pasan {f['umbral_horas']} horas sin "
+    pie = (f"Aviso técnico automático de {NOMBRE}. Salta cuando pasan {f['umbral_horas']} horas sin "
            f"que nadie escriba (ALERTAS_FUENTE_HORAS) y se repite una vez al día mientras siga "
            f"así. Te llega a ti porque figuras en ALERTAS_TECNICO_CORREOS.")
-    texto = f"MAU · {titulo}\n\n" + "\n".join(cuerpo) + f"\n\n{pie}"
+    texto = f"{NOMBRE} · {titulo}\n\n" + "\n".join(cuerpo) + f"\n\n{pie}"
     if DASHBOARD_URL:
         texto += f"\n{DASHBOARD_URL}/"
 
@@ -528,16 +536,16 @@ def _mensaje_fuente(tipo: str, f: dict) -> tuple[str, str, str]:
     )
     html = (
         '<div style="max-width:600px;margin:0 auto;padding:24px;background:#ffffff">'
-        '<div style="font:800 20px Georgia,serif;color:#1e3a8a">MAU</div>'
+        f'<div style="font:800 20px Georgia,serif;color:#1e3a8a">{_esc(NOMBRE)}</div>'
         '<div style="font:10px/1.4 Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;'
-        'color:#64748b;margin-bottom:20px">Lead Scoring · Contatech</div>'
+        f'color:#64748b;margin-bottom:20px">{_esc(SUB)}</div>'
         f'<p style="font:600 17px Arial,sans-serif;color:#b91c1c;margin:0 0 14px">{_esc(titulo)}</p>'
         + lineas +
         '<p style="font:12px/1.6 Arial,sans-serif;color:#94a3b8;border-top:1px solid #e2e8f0;'
         f'padding-top:12px;margin-top:24px">{_esc(pie)}</p>'
         '</div>'
     )
-    return f"MAU · {titulo}", texto, html
+    return f"{NOMBRE} · {titulo}", texto, html
 
 
 async def _reservar_sistema(conn: asyncpg.Connection, tipo: str, clave: str) -> bool:
@@ -615,13 +623,13 @@ async def revisar_fuente(conn: asyncpg.Connection) -> dict:
 # correo apenas aparece, sin esperar a la pasada diaria. El resto de prioridades se queda en
 # el dashboard.
 
-URGENTES_DUENO = os.getenv("ALERTAS_URGENTES_DUENO", "jhon").strip().lower()
+URGENTES_DUENO = os.getenv("ALERTAS_URGENTES_DUENO", PERFIL.URGENTES_DUENO).strip().lower()
 
 # Campaña de dueños dic-2026 (MAU_bot_flujo_campanas_dic26.md §1 y §3). El bot marca urgente
 # cuando le pasa un lead a Diego, cuando el lead dice que ya agendo y cuando el cierre cae en
 # una etiqueta que pide aviso inmediato. Esos avisos son de Diego, que es quien escribe y
 # llama; no del dueño de las citas de la feria.
-CAMPANA_DUENO = os.getenv("ALERTAS_CAMPANA_DUENO", "diego").strip().lower()
+CAMPANA_DUENO = os.getenv("ALERTAS_CAMPANA_DUENO", PERFIL.CAMPANA_DUENO).strip().lower()
 
 SQL_URGENTES = """
 SELECT lead_id, contact_name, wa_display_name, company_name, perfil, num_ruc_rango, num_rucs,
@@ -633,25 +641,10 @@ SELECT lead_id, contact_name, wa_display_name, company_name, perfil, num_ruc_ran
    AND prioridad_at > NOW() - INTERVAL '2 days'
 """
 
-MOTIVOS_URGENTES = {
-    "confirmar_hora": "Pidió cita: confirmarle la hora exacta y mandarle el enlace",
-    "pase_a_diego": "Pidió hablar con alguien (o volvió a pedir el precio). El bot le dijo que le escribes hoy desde el +51 974 615 342",
-    "hora_llamada": "Dijo a qué hora quiere que lo llames. El bot no la confirmó: escríbele para fijarla",
-    "ya_agendo": "Dice que ya agendó o que no le llegó la confirmación. El bot le dijo que le escribes en un rato",
-    "campana_empresa_p1": "Lead prioritario (equipo propio, más de 300 comprobantes o varias empresas). Ya tiene el enlace de la llamada",
-    "campana_mediana": "Empresa mediana (más de 5 razones sociales o usa un ERP): no ofrecerle la prueba. Ya tiene el enlace de la llamada",
-    "campana_startup_p1": "Startup que factura S/1 M o más al año. Ya tiene el enlace de la llamada",
-    "campana_sin_contador": "Empresa sin contador, o pidió regularizar o que le lleven la contabilidad. Ya tiene el enlace de la llamada",
-    "campana_contador_p1": "Contador o estudio con 10 RUCs o más. Ya tiene el enlace de la llamada",
-}
-MOTIVOS_CAMPANA = set(MOTIVOS_URGENTES) - {"confirmar_hora"}
-ASUNTO_URGENTE = {
-    "confirmar_hora": "pidió cita",
-    "pase_a_diego": "quiere hablar con alguien",
-    "hora_llamada": "dijo a qué hora llamarlo",
-    "ya_agendo": "dice que ya agendó",
-    "campana_contador_p1": "contador con 10 RUCs o más",
-}
+# Que dice cada motivo, cuales son de la campaña y el asunto corto: del perfil.
+MOTIVOS_URGENTES = PERFIL.MOTIVOS_URGENTES
+MOTIVOS_CAMPANA = PERFIL.MOTIVOS_CAMPANA
+ASUNTO_URGENTE = PERFIL.ASUNTO_URGENTE
 
 
 def dueno_urgente(motivo: str | None) -> str:
@@ -693,9 +686,9 @@ def _datos_urgente(r: asyncpg.Record) -> dict:
 def _texto_urgente(a: dict) -> tuple[str, str, str]:
     marca = "[PRUEBA] " if a["prueba"] else ""
     de_campana = a.get("motivo") in MOTIVOS_CAMPANA
-    asunto = f"{marca}MAU · URGENTE · {a['nombre']} {ASUNTO_URGENTE.get(a.get('motivo'), 'lead prioritario de la campaña')}"
+    asunto = f"{marca}{NOMBRE} · URGENTE · {a['nombre']} {ASUNTO_URGENTE.get(a.get('motivo'), 'lead prioritario de la campaña')}"
     # El plazo de 2 horas habiles es de la feria (v4 §7); en la campaña el aviso es "al instante".
-    que = a["que"] if de_campana else f"{a['que']} (plazo: 2 horas hábiles)"
+    que = a["que"] if de_campana else f"{a['que']}{PERFIL.PLAZO_FUERA_DE_CAMPANA}"
     lineas = [f"{que}.", "",
               f"{a['nombre']}" + (f" — {a['empresa']}" if a["empresa"] else ""),
               f"WhatsApp: {a['telefono']}"]
@@ -707,13 +700,12 @@ def _texto_urgente(a: dict) -> tuple[str, str, str]:
         lineas.append(a["ficha"])
     if a["url"]:
         lineas += ["", a["url"]]
-    pie = ("Aviso automático del bot comercial (campaña de dueños dic-2026). Llega en cuanto pasa."
-           if de_campana else "Aviso automático del bot de la feria PBF 2026. Llega en cuanto el lead pide la cita.")
+    pie = PERFIL.PIE_URGENTE_CAMPANA if de_campana else PERFIL.PIE_URGENTE_OTRO
     lineas += ["", "--", pie]
     texto = "\n".join(lineas)
     html = (
         '<div style="max-width:600px;margin:0 auto;padding:24px;background:#ffffff">'
-        '<div style="font:800 20px Georgia,serif;color:#1e3a8a">MAU</div>'
+        f'<div style="font:800 20px Georgia,serif;color:#1e3a8a">{_esc(NOMBRE)}</div>'
         '<p style="font:600 15px/1.5 Arial,sans-serif;color:#dc2626;margin:16px 0 8px">'
         f'{_esc(que)}.</p>'
         '<div style="border-left:3px solid #dc2626;padding:2px 0 2px 12px">'

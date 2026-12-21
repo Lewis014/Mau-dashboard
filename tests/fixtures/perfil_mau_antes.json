@@ -1,0 +1,671 @@
+{
+ "backend": {
+  "ASUNTO_URGENTE": {
+   "campana_contador_p1": "contador con 10 RUCs o más",
+   "confirmar_hora": "pidió cita",
+   "hora_llamada": "dijo a qué hora llamarlo",
+   "pase_a_diego": "quiere hablar con alguien",
+   "ya_agendo": "dice que ya agendó"
+  },
+  "CAMPANA_DUENO": "diego",
+  "DIMENSIONES": [
+   {
+    "ayuda": "Es la dimensión que más pesa: conocer al cliente.",
+    "claves": [
+     [
+      "estudio",
+      "Estudio contable"
+     ],
+     [
+      "independiente",
+      "Contador independiente"
+     ],
+     [
+      "empresa",
+      "Empresa con contabilidad propia"
+     ]
+    ],
+    "id": "segmento",
+    "nivel": "A",
+    "peso": 3,
+    "pregunta": "¿Con qué tipo de cliente cierra mejor?"
+   },
+   {
+    "ayuda": "Conocimiento del producto. Se cruza con los módulos que pidió el lead.",
+    "claves": [
+     [
+      "procesa",
+      "Procesa"
+     ],
+     [
+      "comunica",
+      "Comunica"
+     ],
+     [
+      "valida",
+      "Valida"
+     ]
+    ],
+    "id": "modulo",
+    "nivel": "A",
+    "peso": 3,
+    "pregunta": "¿Qué módulo domina más?"
+   },
+   {
+    "ayuda": "Por el número de RUCs que maneja el lead.",
+    "claves": [
+     [
+      "pequena",
+      "Pequeña (menos de 10 RUCs)"
+     ],
+     [
+      "mediana",
+      "Mediana (10 a 49)"
+     ],
+     [
+      "grande",
+      "Grande (50 o más)"
+     ]
+    ],
+    "id": "tamano",
+    "nivel": "A",
+    "peso": 2,
+    "pregunta": "¿Pocas cuentas grandes o volumen de pequeñas?"
+   },
+   {
+    "ayuda": "Según lo que el lead pregunta por iniciativa propia.",
+    "claves": [
+     [
+      "directo",
+      "Directo: pregunta precio, demo, si se integra con X"
+     ],
+     [
+      "explorador",
+      "Explorador: pide que le cuenten, sin concretar"
+     ]
+    ],
+    "id": "estilo",
+    "nivel": "A",
+    "peso": 2,
+    "pregunta": "¿Con qué tipo de consulta se maneja mejor?"
+   },
+   {
+    "ayuda": "Los que hablan de SIRE, PLE, crédito fiscal o integraciones. Uno de cada ocho.",
+    "claves": [
+     [
+      "alto",
+      "Cliente con vocabulario técnico"
+     ]
+    ],
+    "id": "tecnico",
+    "nivel": "B",
+    "peso": 2,
+    "pregunta": "¿Cómo se maneja con clientes muy técnicos?"
+   },
+   {
+    "ayuda": "La única objeción con volumen suficiente para contar.",
+    "claves": [
+     [
+      "precio",
+      "Objeción de precio"
+     ]
+    ],
+    "id": "objecion",
+    "nivel": "B",
+    "peso": 1,
+    "pregunta": "Cuando el freno es el precio, ¿cómo cierra?"
+   },
+   {
+    "ayuda": "Pocos leads vienen de estos sistemas; casi nunca decidirá.",
+    "claves": [
+     [
+      "concar",
+      "Concar"
+     ],
+     [
+      "starsoft",
+      "Starsoft"
+     ],
+     [
+      "contasis",
+      "Contasis"
+     ],
+     [
+      "odoo",
+      "Odoo"
+     ]
+    ],
+    "id": "migracion",
+    "nivel": "B",
+    "peso": 1,
+    "pregunta": "¿Qué sistemas conoce para migrar desde ellos?"
+   }
+  ],
+  "EXTRACT_TOOL": {
+   "description": "Registra las features estructuradas extraidas de la conversacion del lead.",
+   "input_schema": {
+    "properties": {
+     "company_name": {
+      "description": "Razon social o nombre comercial, si lo dio.",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "contact_name": {
+      "description": "Nombre de la persona, si lo dio.",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "dolor_principal": {
+      "description": "Problema concreto que expreso el lead, texto corto.",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "dominio_tecnico": {
+      "description": "'alto' SOLO si el lead uso vocabulario contable o tecnico especifico (SIRE, PLE, credito fiscal, libros electronicos, detracciones, integracion, API, XML). En cualquier otro caso null.",
+      "enum": [
+       "alto",
+       null
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "email": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "estilo_consulta": {
+      "description": "Como consulta el lead POR INICIATIVA PROPIA. 'directo': formulo una pregunta o peticion concreta (precio, demo, requisitos, si se integra con X, como funciona). 'explorador': pidio que le contaran o explicaran sin concretar ('cuentame de todo', 'mas informacion', 'que ofrecen'). null: no pregunto nada por su cuenta, solo respondio al bot.",
+      "enum": [
+       "directo",
+       "explorador",
+       null
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "industry": {
+      "description": "Rubro/sector, texto corto, solo si se menciona.",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "modulos_interes": {
+      "description": "Modulos por los que el lead mostro interes. Vacio si ninguno claro.",
+      "items": {
+       "enum": [
+        "comunica",
+        "valida",
+        "procesa"
+       ],
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "num_rucs": {
+      "description": "Cantidad de RUCs que maneja. SOLO si dio numero explicito.",
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "objecion": {
+      "enum": [
+       "precio",
+       "tiene_personal",
+       "integracion",
+       "pensarlo",
+       "ninguna",
+       null
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "pidio_demo": {
+      "type": "boolean"
+     },
+     "qualified": {
+      "type": "boolean"
+     },
+     "segmento": {
+      "description": "Contador independiente, estudio contable, o empresa.",
+      "enum": [
+       "independiente",
+       "estudio",
+       "empresa",
+       null
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "solucion_actual": {
+      "description": "Que usa hoy el lead.",
+      "enum": [
+       "manual",
+       "concar",
+       "exige",
+       "contasis",
+       "starsoft",
+       "odoo",
+       "otro",
+       "ninguno",
+       null
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "tax_id": {
+      "description": "RUC (11 digitos) SOLO si el lead lo escribio.",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "ticket_estimado": {
+      "description": "Estimacion de ticket si se infiere del contexto, ej. '< S/300/mes'.",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "tipo_lead": {
+      "description": "Juicio cualitativo libre del agente (ej. 'caliente', 'curioso').",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "urgencia": {
+      "enum": [
+       "alta",
+       "media",
+       "baja",
+       null
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "volumen_comprobantes": {
+      "description": "Comprobantes/mes. SOLO si dio numero explicito.",
+      "type": [
+       "integer",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "modulos_interes",
+     "pidio_demo",
+     "qualified"
+    ],
+    "type": "object"
+   },
+   "name": "registrar_lead"
+  },
+  "FEATURE_COLS": [
+   "contact_name",
+   "email",
+   "company_name",
+   "tax_id",
+   "industry",
+   "segmento",
+   "num_rucs",
+   "volumen_comprobantes",
+   "modulos_interes",
+   "solucion_actual",
+   "objecion",
+   "urgencia",
+   "pidio_demo",
+   "dolor_principal",
+   "tipo_lead",
+   "ticket_estimado",
+   "qualified",
+   "estilo_consulta",
+   "dominio_tecnico"
+  ],
+  "LINK_DEMO": "https://calendly.com/contatech/45min",
+  "LINK_TRIAL": "https://bot.contatech.lat/",
+  "MODULOS": {
+   "comunica": {
+    "desc": "Centraliza las notificaciones SUNAT de multiples RUCs en un solo dashboard, con alertas automaticas.",
+    "nombre": "MAU Comunica"
+   },
+   "procesa": {
+    "desc": "Automatiza el registro contable de comprobantes, con integracion a CONCAR, EXIGE, Contasis, Starsoft y Odoo.",
+    "nombre": "MAU Procesa"
+   },
+   "valida": {
+    "desc": "Valida masivamente comprobantes electronicos contra SUNAT, reduciendo el riesgo de perder credito fiscal.",
+    "nombre": "MAU Valida"
+   }
+  },
+  "MOTIVOS_CAMPANA": [
+   "campana_contador_p1",
+   "campana_empresa_p1",
+   "campana_mediana",
+   "campana_sin_contador",
+   "campana_startup_p1",
+   "hora_llamada",
+   "pase_a_diego",
+   "ya_agendo"
+  ],
+  "MOTIVOS_URGENTES": {
+   "campana_contador_p1": "Contador o estudio con 10 RUCs o más. Ya tiene el enlace de la llamada",
+   "campana_empresa_p1": "Lead prioritario (equipo propio, más de 300 comprobantes o varias empresas). Ya tiene el enlace de la llamada",
+   "campana_mediana": "Empresa mediana (más de 5 razones sociales o usa un ERP): no ofrecerle la prueba. Ya tiene el enlace de la llamada",
+   "campana_sin_contador": "Empresa sin contador, o pidió regularizar o que le lleven la contabilidad. Ya tiene el enlace de la llamada",
+   "campana_startup_p1": "Startup que factura S/1 M o más al año. Ya tiene el enlace de la llamada",
+   "confirmar_hora": "Pidió cita: confirmarle la hora exacta y mandarle el enlace",
+   "hora_llamada": "Dijo a qué hora quiere que lo llames. El bot no la confirmó: escríbele para fijarla",
+   "pase_a_diego": "Pidió hablar con alguien (o volvió a pedir el precio). El bot le dijo que le escribes hoy desde el +51 974 615 342",
+   "ya_agendo": "Dice que ya agendó o que no le llegó la confirmación. El bot le dijo que le escribes en un rato"
+  },
+  "OUTCOME_LEGACY": {
+   "en_seguimiento": "insistir",
+   "trial_iniciado": "free_trial"
+  },
+  "OUTCOME_PRIORITY": [
+   "cliente",
+   "perdido",
+   "free_trial",
+   "cotizacion",
+   "demo_realizada",
+   "demo_agendada",
+   "llamada",
+   "insistir",
+   "lead_interesado",
+   "llamada_no_responde"
+  ],
+  "PLAN_ESTADO_TAG": {
+   "cliente_activo": "cliente",
+   "ex_cliente": "cliente",
+   "pago_en_verificacion": null,
+   "sin_cuenta": null,
+   "trial_activo": "free_trial",
+   "trial_vencido": "perdido"
+  },
+  "SESSION_PREFIX": "sales-bot-",
+  "SYSTEM_PROMPT": "Eres un analista de datos de Contatech. MAU es el asistente contable virtual B2B (Peru/LATAM) que vende 3 modulos: COMUNICA (notificaciones SUNAT multi-RUC), VALIDA (validacion masiva de comprobantes) y PROCESA (registro contable automatico con integracion a CONCAR/EXIGE/Contasis/Starsoft/Odoo).\n\nRecibiras la transcripcion de una conversacion real de WhatsApp entre un lead y el equipo de ventas (turnos LEAD, BOT y AGENTE humano). Extrae UNICAMENTE las features estructuradas respaldadas por el texto. Reglas estrictas:\n- NUNCA inventes ni infieras numeros. 'num_rucs' y 'volumen_comprobantes' solo se llenan si el lead dio una cifra explicita; si no, dejalos en null.\n- Usa unicamente los valores permitidos en cada enum; si no aplica o no se sabe, deja null.\n- 'dolor_principal' e 'industry' son texto libre corto (<= 8 palabras), solo si el lead lo expreso.\n- 'pidio_demo' es true solo si el lead pidio explicitamente una demo/reunion/llamada.\n- 'qualified' es un heuristico: true si el lead mostro intencion real (dio datos de contacto, pidio precio/demo, describio su operacion). No es el resultado de venta.\n- La primera linea del LEAD suele ser la plantilla del anuncio de Meta (\"Hola, soy un estudio contable...\"): NO la escribio el, no cuenta para nada.\n- 'estilo_consulta' y 'dominio_tecnico' se juzgan SOLO por lo que el lead pregunta o cuenta por iniciativa propia. Contestar a una pregunta del BOT (un nombre, 'Todos', 'Manual', una cifra) NO es consultar: si eso es todo lo que hay, deja null.\n- 'dominio_tecnico' es 'alto' solo con vocabulario tecnico explicito (SIRE, PLE, credito fiscal, libros electronicos, integracion, API). En cualquier otro caso null: 'bajo' no aporta nada y hoy se lo llevaria cualquiera que escriba dos palabras.",
+  "TAG_GROUPS": {
+   "canal": [
+    "meta",
+    "organico",
+    "tiktok"
+   ],
+   "estado": [
+    "lead_interesado",
+    "llamada",
+    "llamada_no_responde",
+    "insistir",
+    "demo_agendada",
+    "demo_realizada",
+    "cotizacion",
+    "free_trial",
+    "cliente",
+    "perdido"
+   ],
+   "responsable": [
+    "alyssa",
+    "diego",
+    "jhon"
+   ]
+  },
+  "TEST_LEADS": [
+   "51934226756"
+  ],
+  "TIPOS": {
+   "pago_estancado": "Pago sin aprobar",
+   "trial_por_vencer": "Prueba gratis por vencer"
+  },
+  "UPSERT_SQL": "\nINSERT INTO leads_dataset (\n    lead_id, session_id,\n    contact_name, email, company_name, tax_id, industry, segmento,\n    num_rucs, volumen_comprobantes, modulos_interes, solucion_actual,\n    objecion, urgencia, pidio_demo, dolor_principal, tipo_lead,\n    ticket_estimado, qualified, message_count, canal, transcript, is_test,\n    estilo_consulta, dominio_tecnico,\n    captured_at, updated_at\n) VALUES (\n    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,\n    $17, $18, $19, $20, $21, $22, $23, $24, $25,\n    COALESCE(to_timestamp($26), NOW()), NOW()\n)\nON CONFLICT (lead_id) DO UPDATE SET\n    -- Identidad y juicios del agente: el flujo n8n en vivo es autoritativo.\n    session_id           = COALESCE(NULLIF(EXCLUDED.session_id, ''), leads_dataset.session_id),\n    contact_name         = COALESCE(NULLIF(EXCLUDED.contact_name, ''), leads_dataset.contact_name),\n    email                = COALESCE(NULLIF(EXCLUDED.email, ''), leads_dataset.email),\n    company_name         = COALESCE(NULLIF(EXCLUDED.company_name, ''), leads_dataset.company_name),\n    tax_id               = COALESCE(NULLIF(EXCLUDED.tax_id, ''), leads_dataset.tax_id),\n    industry             = COALESCE(NULLIF(EXCLUDED.industry, ''), leads_dataset.industry),\n    tipo_lead            = COALESCE(NULLIF(EXCLUDED.tipo_lead, ''), leads_dataset.tipo_lead),\n    ticket_estimado      = COALESCE(NULLIF(EXCLUDED.ticket_estimado, ''), leads_dataset.ticket_estimado),\n    qualified            = EXCLUDED.qualified OR COALESCE(leads_dataset.qualified, false),\n    -- Features analiticas nuevas: el backfill es la UNICA fuente -> sobrescribe.\n    segmento             = EXCLUDED.segmento,\n    num_rucs             = EXCLUDED.num_rucs,\n    volumen_comprobantes = EXCLUDED.volumen_comprobantes,\n    modulos_interes      = EXCLUDED.modulos_interes,\n    solucion_actual      = EXCLUDED.solucion_actual,\n    objecion             = EXCLUDED.objecion,\n    urgencia             = EXCLUDED.urgencia,\n    pidio_demo           = EXCLUDED.pidio_demo,\n    dolor_principal      = EXCLUDED.dolor_principal,\n    -- COALESCE y no asignacion directa: si esta pasada no vio texto libre (null) pero la de\n    -- app/estilo_leads.py si lo vio, borrarlo seria perder trabajo ya hecho.\n    estilo_consulta      = COALESCE(EXCLUDED.estilo_consulta, leads_dataset.estilo_consulta),\n    dominio_tecnico      = COALESCE(EXCLUDED.dominio_tecnico, leads_dataset.dominio_tecnico),\n    message_count        = EXCLUDED.message_count,\n    canal                = COALESCE(NULLIF(EXCLUDED.canal, ''), leads_dataset.canal),\n    transcript           = EXCLUDED.transcript,\n    -- Si la conversacion cambio, el score viejo se calculo con un texto incompleto y ya no\n    -- vale: se anula para que score_leads (que busca justo los NULL) lo recalcule solo. Sin\n    -- esto el porcentaje se quedaba viejo para siempre y sin forma de saber cuales.\n    conversion_prob      = CASE WHEN leads_dataset.transcript IS DISTINCT FROM EXCLUDED.transcript\n                                THEN NULL ELSE leads_dataset.conversion_prob END,\n    is_test              = leads_dataset.is_test OR EXCLUDED.is_test,\n    updated_at           = NOW()\n-- NO se tocan: outcome_tags, outcome (derivado de ellas), outcome_date, outcome_source,\n-- siguiente_paso* ni captured_at — son el trabajo manual del dashboard;\n-- tampoco lead_notas, que es una tabla aparte y muere con el lead (ON DELETE CASCADE);\n-- ni las columnas del flujo n8n (interest, domain, score, meet_url, utm_*, job_title...).\n-- captured_at solo se fija en el INSERT (contacto que n8n nunca registro): se usa la\n-- fecha del primer mensaje real, no NOW(), para no inventar un pico de captacion hoy.\n",
+  "URGENTES_DUENO": "jhon"
+ },
+ "frontend": {
+  "TAG_GROUPS": [
+   {
+    "key": "estado",
+    "label": "Estado",
+    "tags": [
+     {
+      "v": "lead_interesado",
+      "l": "Lead interesado",
+      "c": "blue"
+     },
+     {
+      "v": "llamada",
+      "l": "Llamada",
+      "c": "cyan"
+     },
+     {
+      "v": "llamada_no_responde",
+      "l": "Llamada no responde",
+      "c": "gray"
+     },
+     {
+      "v": "insistir",
+      "l": "Insistir",
+      "c": "amber"
+     },
+     {
+      "v": "demo_agendada",
+      "l": "Demo agendada",
+      "c": "purple"
+     },
+     {
+      "v": "demo_realizada",
+      "l": "Demo realizada",
+      "c": "indigo"
+     },
+     {
+      "v": "cotizacion",
+      "l": "Cotización",
+      "c": "orange"
+     },
+     {
+      "v": "free_trial",
+      "l": "Free trial",
+      "c": "teal"
+     },
+     {
+      "v": "cliente",
+      "l": "Cliente/Convertido",
+      "c": "green"
+     },
+     {
+      "v": "perdido",
+      "l": "Perdido",
+      "c": "red"
+     }
+    ]
+   },
+   {
+    "key": "responsable",
+    "label": "Responsable",
+    "tags": [
+     {
+      "v": "alyssa",
+      "l": "Alyssa",
+      "c": "slate"
+     },
+     {
+      "v": "diego",
+      "l": "Diego",
+      "c": "slate"
+     },
+     {
+      "v": "jhon",
+      "l": "Jhon",
+      "c": "slate"
+     }
+    ]
+   },
+   {
+    "key": "canal",
+    "label": "Canal",
+    "tags": [
+     {
+      "v": "meta",
+      "l": "Meta",
+      "c": "brown"
+     },
+     {
+      "v": "organico",
+      "l": "Orgánico",
+      "c": "brown"
+     },
+     {
+      "v": "tiktok",
+      "l": "TikTok",
+      "c": "brown"
+     }
+    ]
+   }
+  ],
+  "DETAIL_FIELDS": [
+   [
+    "contact_name",
+    "Nombre"
+   ],
+   [
+    "company_name",
+    "Empresa"
+   ],
+   [
+    "email",
+    "Email"
+   ],
+   [
+    "tax_id",
+    "RUC"
+   ],
+   [
+    "wa_display_name",
+    "Nombre WhatsApp"
+   ],
+   [
+    "segmento",
+    "Segmento"
+   ],
+   [
+    "industry",
+    "Industria"
+   ],
+   [
+    "num_rucs",
+    "N° RUCs"
+   ],
+   [
+    "volumen_comprobantes",
+    "Comprobantes/mes"
+   ],
+   [
+    "solucion_actual",
+    "Solución actual"
+   ],
+   [
+    "dolor_principal",
+    "Dolor principal"
+   ],
+   [
+    "objecion",
+    "Objeción"
+   ],
+   [
+    "urgencia",
+    "Urgencia"
+   ],
+   [
+    "tipo_lead",
+    "Tipo de lead"
+   ],
+   [
+    "ticket_estimado",
+    "Ticket estimado"
+   ],
+   [
+    "message_count",
+    "N° mensajes"
+   ],
+   [
+    "origen",
+    "Origen (feria)"
+   ],
+   [
+    "color",
+    "Semáforo"
+   ],
+   [
+    "puntaje",
+    "Puntaje"
+   ],
+   [
+    "perfil",
+    "Perfil"
+   ],
+   [
+    "num_ruc_rango",
+    "RUCs (rango)"
+   ],
+   [
+    "consentimiento",
+    "Consentimiento"
+   ],
+   [
+    "estado_pbf",
+    "Estado (feria)"
+   ],
+   [
+    "oferta",
+    "Eligió"
+   ],
+   [
+    "cita_dia",
+    "Cita: día"
+   ],
+   [
+    "cita_franja",
+    "Cita: franja"
+   ],
+   [
+    "motivo",
+    "Motivo"
+   ],
+   [
+    "fecha_recontacto",
+    "Recontactar"
+   ],
+   [
+    "premio_ruleta",
+    "Premio ruleta"
+   ],
+   [
+    "prioridad",
+    "Prioridad"
+   ],
+   [
+    "prioridad_motivo",
+    "Motivo de la prioridad"
+   ]
+  ]
+ }
+}

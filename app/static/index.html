@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#f7f8fb">
-  <title>MAU — Leads Dashboard</title>
+  <title>{{MARCA_TITULO}}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..600&family=Instrument+Serif&display=swap">
@@ -64,8 +64,8 @@
 
   <aside id="sidebar" aria-label="Navegación principal">
     <a class="brand" href="#dashboard" onclick="cerrarDrawer()">
-      <span class="wordmark">MAU</span>
-      <span class="brand-sub">Lead Scoring · Contatech</span>
+      <span class="wordmark">{{MARCA_NOMBRE}}</span>
+      <span class="brand-sub">{{MARCA_SUB}}</span>
     </a>
     <nav>
       <div class="nav-group">
@@ -148,11 +148,11 @@
           <div class="view-head">
             <div>
               <h2 class="view-title">Dashboard</h2>
-              <p class="view-sub">Resumen del pipeline de leads de MAU.</p>
+              <p class="view-sub">{{MARCA_RESUMEN}}</p>
             </div>
             <div class="view-actions">
               <div class="chip periodo-chip"></div>
-              <button class="btn btn-secondary btn-sm" id="sync-btn" onclick="syncPlanes()">
+              <button class="btn btn-secondary btn-sm fn-plan_mau" id="sync-btn" onclick="syncPlanes()">
                 <svg class="ico ico-sm"><use href="#i-refresh"/></svg>Sincronizar planes
               </button>
             </div>
@@ -161,16 +161,18 @@
                entrada de leads se paro tres dias, el total se veia normal y nadie lo noto. -->
           <div id="frescura"></div>
           <div class="kpi-grid" id="kpi-grid"></div>
-          <div class="section-head">
+          <!-- fn-plan_mau: el embudo y estas alertas salen del cruce con las cuentas de MAU;
+               una instancia sin ese cruce no tiene nada que poner aqui. -->
+          <div class="section-head fn-plan_mau">
             <h3>Embudo comercial</h3>
             <span class="hint">según los planes de MAU Comunica</span>
           </div>
-          <div class="card section-card" id="plan-grid"></div>
-          <div class="section-head">
+          <div class="card section-card fn-plan_mau" id="plan-grid"></div>
+          <div class="section-head fn-plan_mau">
             <h3>Alertas automáticas</h3>
             <span class="hint">avisan solas, sin que nadie consulte</span>
           </div>
-          <div class="notice" id="alerta-box"></div>
+          <div class="notice fn-plan_mau" id="alerta-box"></div>
           <div class="section-head"><h3>Leads por etiqueta</h3></div>
           <div class="barlist-grid" id="outcome-grid"></div>
         </section>
@@ -215,11 +217,11 @@
                 <thead>
                   <tr>
                     <th class="col-lead">Lead</th>
-                    <th class="col-score sortable" data-sort="score" aria-sort="none">
+                    <th class="col-score sortable fn-puntaje" data-sort="score" aria-sort="none">
                       <button type="button" onclick="ordenarPor('score')">Score<svg class="ico ico-sm"><use href="#i-sort"/></svg></button>
                     </th>
                     <th>Estado</th>
-                    <th>Plan</th>
+                    <th class="fn-plan_mau">Plan</th>
                     <th>Etiquetas</th>
                     <th>Seguimiento</th>
                     <th class="col-fecha sortable" data-sort="recientes" aria-sort="none">
@@ -274,7 +276,7 @@
             <div class="view-actions">
               <!-- Los dos metodos, a eleccion por lote. Cambiarlo recalcula el mismo preview:
                    asi se comparan antes de aplicar. El brazo aleatorio por lead vendra aqui. -->
-              <div class="segmented" id="rp-metodo">
+              <div class="segmented fn-afinidad" id="rp-metodo">
                 <button type="button" data-metodo="serpiente" onclick="ponerMetodo('serpiente')">Serpiente</button>
                 <button type="button" data-metodo="afinidad" onclick="ponerMetodo('afinidad')">Afinidad</button>
               </div>
@@ -301,10 +303,11 @@
           <div class="view-head">
             <div>
               <h2 class="view-title">Vendedores</h2>
-              <p class="view-sub">Con qué clientes trabaja mejor cada uno. Es lo que usará el reparto por afinidad.</p>
+              <p class="view-sub fn-afinidad">Con qué clientes trabaja mejor cada uno. Es lo que usará el reparto por afinidad.</p>
+              <p class="view-sub no-fn-afinidad">Cuántos leads abiertos puede llevar cada uno a la vez.</p>
             </div>
             <div class="view-actions">
-              <span class="count" id="vd-count"></span>
+              <span class="count fn-afinidad" id="vd-count"></span>
             </div>
           </div>
           <div id="vd-body"></div>
@@ -445,8 +448,8 @@
 <div class="overlay overlay-auth open" id="auth-overlay">
   <div class="modal modal-sm modal-auth" role="dialog" aria-modal="true" aria-labelledby="auth-title">
     <div class="auth-brand">
-      <span class="wordmark">MAU</span>
-      <span class="brand-sub">Lead Scoring · Contatech</span>
+      <span class="wordmark">{{MARCA_NOMBRE}}</span>
+      <span class="brand-sub">{{MARCA_SUB}}</span>
     </div>
     <form class="auth-form" onsubmit="doLogin(event)">
       <h2 class="modal-title" id="auth-title">Entrar al dashboard</h2>
@@ -466,6 +469,8 @@
 
 <div class="toasts" id="toasts" aria-live="polite" aria-relevant="additions"></div>
 
+<!-- El servidor cambia este comentario por window.PERFIL (app/main.py, index_html). -->
+<!--PERFIL-->
 <script src="/static/app.js" defer></script>
 </body>
 </html>

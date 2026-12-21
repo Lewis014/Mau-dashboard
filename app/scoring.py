@@ -34,7 +34,7 @@ MODEL_PATH = os.getenv(
 EMBED_MODEL = os.getenv("EMBED_MODEL", "text-embedding-3-large")
 MAX_CHARS = 8000  # recorte defensivo por request de embeddings
 # Como se reconoce en la conversacion la oferta de la demo: por el enlace de reserva (LINK_DEMO
-# en app/catalog.py). Es la misma expresion con la que se valido el modelo; si el enlace cambia
+# en app/perfiles/mau.py). Es la misma expresion con la que se valido el modelo; si el enlace cambia
 # de servicio, hay que cambiarla aqui y volver a validar.
 OFERTA_DEMO = re.compile(r"calendly", re.I)
 

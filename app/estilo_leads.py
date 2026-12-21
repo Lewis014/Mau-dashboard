@@ -27,6 +27,7 @@ import anthropic
 import asyncpg
 
 from app.backfill import ESTILO_PROPS, ESTILO_REGLAS
+from app.perfil import activa
 
 MODEL = os.getenv("EXTRACT_MODEL", "claude-sonnet-4-6")
 # La plantilla del anuncio de Meta la escribe Meta, no el lead: 75% de las conversaciones
@@ -96,6 +97,9 @@ def clasificar(client: anthropic.Anthropic, texto: str) -> dict:
 
 
 async def run(args: argparse.Namespace) -> dict:
+    # El prompt habla de MAU y las dos columnas solo las usa el reparto por afinidad.
+    if not activa("afinidad") or not ESTILO_PROPS:
+        raise SystemExit("Este perfil no usa el reparto por afinidad: no hay estilo que clasificar.")
     conn = await asyncpg.connect(
         host=os.getenv("DB_HOST", "postgres"),
         port=int(os.getenv("DB_PORT", "5432")),

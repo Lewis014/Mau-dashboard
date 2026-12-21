@@ -48,7 +48,7 @@ def _orden_de_ronda(vendedores: Sequence[str], ronda: int, inicio: int) -> list[
 
 def serpiente(leads: Iterable[dict], vendedores: Sequence[str],
               capacidad: Optional[dict[str, int]] = None,
-              inicio: int = 0) -> dict:
+              inicio: int = 0, por_score: bool = True) -> dict:
     """Reparte `leads` entre `vendedores` en serpiente. No muta lo que recibe.
 
     leads      -- dicts con al menos lead_id y conversion_prob. Se ordenan aqui dentro:
@@ -57,6 +57,10 @@ def serpiente(leads: Iterable[dict], vendedores: Sequence[str],
                   reproducible. Quien este de vacaciones se excluye antes de llamar.
     capacidad  -- huecos LIBRES por vendedor. None = sin tope. Un vendedor con 0 no recibe.
     inicio     -- indice del vendedor que abre la ronda 1 (cursor de rotacion entre lotes).
+    por_score  -- False en un perfil sin score: se respeta el orden en que llegan los leads
+                  (por llegada) en vez de reordenarlos por una probabilidad que no hay. Sin
+                  esto todos empatan en 0 y el desempate por lead_id los ordenaria por
+                  telefono, que no significa nada.
 
     Devuelve {asignaciones, sin_asignar, resumen, inicio, siguiente_inicio, rondas}.
     """
@@ -68,8 +72,10 @@ def serpiente(leads: Iterable[dict], vendedores: Sequence[str],
     inicio %= len(vendedores)
     # Mayor probabilidad primero. El lead_id desempata para que dos scores iguales no se
     # repartan distinto en el preview y en el aplicar (el orden de Postgres no es estable).
-    orden = sorted(leads, key=lambda l: (-(l.get("conversion_prob") or 0.0),
-                                         str(l.get("lead_id"))))
+    # Sin score, el orden de llegada lo fija la consulta (captured_at, lead_id), que es estable.
+    orden = (sorted(leads, key=lambda l: (-(l.get("conversion_prob") or 0.0),
+                                          str(l.get("lead_id"))))
+             if por_score else list(leads))
     libres = dict(capacidad) if capacidad is not None else None
 
     asignaciones: list[dict] = []

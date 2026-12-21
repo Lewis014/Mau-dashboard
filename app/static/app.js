@@ -18,33 +18,20 @@ const SEG_FILTROS = [
   { v: 'sin_definir', l: 'Sin definir' },
 ];
 
-/* Etiquetas de lead: unica definicion del frontend. Filtros, badges, botones y las
-   listas del dashboard se generan desde aqui; debe coincidir con TAG_GROUPS de main.py.
+/* Perfil de esta instancia (MAU, Crece Group...). Lo escribe el servidor en index.html como
+   window.PERFIL (app/perfil.py, datos_front): etiquetas, marca, campos del detalle y que
+   funciones usa. Ninguna de esas cosas se escribe ya aqui. */
+const PERFIL = window.PERFIL;
+const FUNCIONES = PERFIL.funciones;
+/* Cada funcion apagada pone body.sin-<funcion>, y styles.css esconde lo marcado con la
+   clase fn-<funcion> (y enseña lo marcado no-fn-<funcion>). Se esconde y no se quita: el
+   codigo que lee esos filtros sigue encontrandolos, vacios. */
+for (const [f, on] of Object.entries(FUNCIONES)) if (!on) document.body.classList.add('sin-' + f);
+
+/* Etiquetas de lead: las del perfil (ETIQUETAS en app/perfiles/<id>.py), la misma lista que
+   usa el backend. Filtros, badges, botones y las listas del dashboard se generan desde aqui.
    v = slug guardado en BD, l = etiqueta visible, c = sufijo de las clases badge-/sel-/dot-. */
-const TAG_GROUPS = [
-  { key: 'estado', label: 'Estado', tags: [
-    { v: 'lead_interesado',     l: 'Lead interesado',     c: 'blue' },
-    { v: 'llamada',             l: 'Llamada',             c: 'cyan' },
-    { v: 'llamada_no_responde', l: 'Llamada no responde', c: 'gray' },
-    { v: 'insistir',            l: 'Insistir',            c: 'amber' },
-    { v: 'demo_agendada',       l: 'Demo agendada',       c: 'purple' },
-    { v: 'demo_realizada',      l: 'Demo realizada',      c: 'indigo' },
-    { v: 'cotizacion',          l: 'Cotización',          c: 'orange' },
-    { v: 'free_trial',          l: 'Free trial',          c: 'teal' },
-    { v: 'cliente',             l: 'Cliente/Convertido',  c: 'green' },
-    { v: 'perdido',             l: 'Perdido',             c: 'red' },
-  ]},
-  { key: 'responsable', label: 'Responsable', tags: [
-    { v: 'alyssa', l: 'Alyssa', c: 'slate' },
-    { v: 'diego',  l: 'Diego',  c: 'slate' },
-    { v: 'jhon',   l: 'Jhon',   c: 'slate' },
-  ]},
-  { key: 'canal', label: 'Canal', tags: [
-    { v: 'meta',     l: 'Meta',     c: 'brown' },
-    { v: 'organico', l: 'Orgánico', c: 'brown' },
-    { v: 'tiktok',   l: 'TikTok',   c: 'brown' },
-  ]},
-];
+const TAG_GROUPS = PERFIL.etiquetas;
 /* Estado comercial que trae el sync desde mau-web (app/sync_planes.py). No se edita a
    mano: es un hecho del sistema de suscripciones, no una opinion del vendedor. */
 const PLAN_ESTADOS = [
@@ -452,11 +439,11 @@ async function loadDashboard() {
     kpi({ label: 'Total de leads', valor: s.total, pie: `${s.con_transcript} con conversación`, icono: 'users' }),
     kpi({ label: 'Calificados', valor: s.calificados, pie: `${s.total ? Math.round(s.calificados / s.total * 100) : 0} % del total`, icono: 'target' }),
     kpi({ label: 'Clientes', valor: s.clientes, pie: 'conversiones confirmadas', icono: 'award' }),
-    kpi({ label: 'Score medio', valor: prob, pie: `de 0 a 100 · ${s.con_score} lead${s.con_score !== 1 ? 's' : ''} puntuado${s.con_score !== 1 ? 's' : ''}`, icono: 'gauge' }),
+    FUNCIONES.puntaje && kpi({ label: 'Score medio', valor: prob, pie: `de 0 a 100 · ${s.con_score} lead${s.con_score !== 1 ? 's' : ''} puntuado${s.con_score !== 1 ? 's' : ''}`, icono: 'gauge' }),
     kpi({ label: 'Seguimientos vencidos', valor: vencidos, pie: 'siguiente paso con fecha pasada', icono: 'clock',
           cls: vencidos ? 'kpi-crit' : '', onclick: "goLeadsSeguimiento('vencido')",
           title: 'Ver los leads con el siguiente paso vencido' }),
-  ].join('');
+  ].filter(Boolean).join('');
 
   loadAlertaBox();
 
@@ -1096,10 +1083,10 @@ const PRIORIDADES = [
 ];
 
 const FILTROS_EXTRA = [
-  { id: 'f-plan',      label: 'Plan',        opts: PLAN_ESTADOS.map(p => [p.v, p.l]) },
+  { id: 'f-plan',      label: 'Plan',        opts: PLAN_ESTADOS.map(p => [p.v, p.l]), fn: 'plan_mau' },
   { id: 'f-seg',       label: 'Seguimiento', opts: SEG_FILTROS.map(s => [s.v, s.l]) },
   { id: 'f-qualified', label: 'Calificado',  opts: [['true', 'Sí'], ['false', 'No']] },
-  { id: 'f-campana',   label: 'Campaña',     opts: [['pbf', 'Feria PBF 2026']] },
+  { id: 'f-campana',   label: 'Campaña',     opts: [['pbf', 'Feria PBF 2026']], fn: 'feria' },
   { id: 'f-prioridad', label: 'Prioridad',   opts: [['con', 'Con prioridad'], ...PRIORIDADES.map(p => [p.v, p.l])] },
 ];
 
@@ -1119,10 +1106,11 @@ function filtroChip(id, label, opts, cls = '', todos = 'Todos') {
 function renderTagFiltros() {
   $('tag-filtros').innerHTML =
     TAG_GROUPS.map(g => filtroChip(`f-tag-${g.key}`, g.label, g.tags.map(t => [t.v, t.l]))).join('')
-    + FILTROS_EXTRA.map(f => filtroChip(f.id, f.label, f.opts)).join('')
+    + FILTROS_EXTRA.map(f => filtroChip(f.id, f.label, f.opts, f.fn ? 'fn-' + f.fn : '')).join('')
     // Orden: en escritorio se cambia desde la cabecera de la tabla; este chip solo se ve
     // en el celular, donde la tabla no tiene cabecera.
-    + filtroChip('f-sort', 'Ordenar', [['recientes', 'Recientes'], ['score', 'Prob. conversión'], ['prioridad', 'Prioridad']], 'filter-sort', '');
+    + filtroChip('f-sort', 'Ordenar', [['recientes', 'Recientes'],
+        ...(FUNCIONES.puntaje ? [['score', 'Prob. conversión']] : []), ['prioridad', 'Prioridad']], 'filter-sort', '');
 }
 
 /* Repinta el texto de cada chip, cuales estan activos, el boton «Limpiar filtros» y, en el
@@ -1304,7 +1292,7 @@ function prioridadBadge(l) {
   const p = PRIORIDADES.find(x => x.v === l.prioridad);
   if (!p) return '';
   const motivo = (l.prioridad_motivo || '').replace(/_/g, ' ');
-  return `<span class="badge with-dot badge-${p.c}" title="${esc(motivo)}">${esc(p.l)}${l.origen ? ' · PBF' : ''}</span>`;
+  return `<span class="badge with-dot badge-${p.c}" title="${esc(motivo)}">${esc(p.l)}${l.origen && FUNCIONES.feria ? ' · PBF' : ''}</span>`;
 }
 
 /* Celda de seguimiento: la accion y cuanto le queda. El color es el que hace que un
@@ -1353,9 +1341,9 @@ function renderRows(leads) {
           ${sub ? `<div class="lead-sub" title="${sub}">${sub}</div>` : ''}
           <div class="lead-tel">+${id}</div>
         </div></div></td>
-      <td data-label="Score">${probCell(l)}</td>
+      <td data-label="Score" class="fn-puntaje">${probCell(l)}</td>
       <td data-label="Estado">${estadoCell(l)}</td>
-      <td data-label="Plan">${planCell(l)}</td>
+      <td data-label="Plan" class="fn-plan_mau">${planCell(l)}</td>
       <td data-label="Etiquetas" onclick="event.stopPropagation()">
         <div class="tag-cell" id="tc-${id}">
           <span class="tag-badges">${tagBadges(tagsOf(l))}</span>
@@ -1560,20 +1548,9 @@ function renderTranscript(t) {
   ).join('')}</div>`;
 }
 
-const DETAIL_FIELDS = [
-  ['contact_name', 'Nombre'], ['company_name', 'Empresa'], ['email', 'Email'],
-  ['tax_id', 'RUC'], ['wa_display_name', 'Nombre WhatsApp'], ['segmento', 'Segmento'],
-  ['industry', 'Industria'], ['num_rucs', 'N° RUCs'], ['volumen_comprobantes', 'Comprobantes/mes'],
-  ['solucion_actual', 'Solución actual'], ['dolor_principal', 'Dolor principal'],
-  ['objecion', 'Objeción'], ['urgencia', 'Urgencia'], ['tipo_lead', 'Tipo de lead'],
-  ['ticket_estimado', 'Ticket estimado'], ['message_count', 'N° mensajes'],
-  // Feria PBF 2026: solo aparecen en los leads que llegaron por el stand.
-  ['origen', 'Origen (feria)'], ['color', 'Semáforo'], ['puntaje', 'Puntaje'], ['perfil', 'Perfil'],
-  ['num_ruc_rango', 'RUCs (rango)'], ['consentimiento', 'Consentimiento'], ['estado_pbf', 'Estado (feria)'],
-  ['oferta', 'Eligió'], ['cita_dia', 'Cita: día'], ['cita_franja', 'Cita: franja'],
-  ['motivo', 'Motivo'], ['fecha_recontacto', 'Recontactar'], ['premio_ruleta', 'Premio ruleta'],
-  ['prioridad', 'Prioridad'], ['prioridad_motivo', 'Motivo de la prioridad'],
-];
+/* Campos del lead en «Datos del lead», en orden: [columna, etiqueta]. Los del perfil
+   (CAMPOS_DETALLE); los vacios no salen. */
+const DETAIL_FIELDS = PERFIL.campos_detalle;
 
 async function copiarTexto(texto, aviso) {
   try {
@@ -1627,7 +1604,7 @@ async function loadDetail(leadId) {
           </div>
         </div>
       </div>
-      <div class="detail-score">${prob != null
+      <div class="detail-score fn-puntaje">${prob != null
         ? scoreRing(prob, 64) + '<span class="hint">score de conversión</span>'
         : (l.puntuable
           ? `<button type="button" class="btn btn-secondary btn-sm" onclick="scoreDetail('${id}', this)">Calcular score</button>`
@@ -1646,7 +1623,7 @@ async function loadDetail(leadId) {
           <div class="panel-title">Etiquetas</div>
           ${tagPicker(l.lead_id, tagsOf(l), 'detail')}
         </div>
-        <div class="panel">
+        <div class="panel fn-plan_mau">
           <div class="panel-title">Plan en MAU Comunica</div>
           ${planPanel(l)}
         </div>
@@ -1661,7 +1638,7 @@ async function loadDetail(leadId) {
         <div class="panel">
           <div class="panel-title">Datos del lead</div>
           ${fields || '<span class="cell-muted">Sin datos extraídos.</span>'}
-          <div class="field"><b>Módulos de interés</b><span>${modulos}</span></div>
+          ${PERFIL.etiqueta_lista ? `<div class="field"><b>${esc(PERFIL.etiqueta_lista)}</b><span>${modulos}</span></div>` : ''}
         </div>
       </div>
       <div class="panel conv-panel">
@@ -1977,7 +1954,7 @@ function renderBriefDoc(b) {
 
   return `<div class="brief-doc" id="brief-doc">
     <div class="bd-head">
-      <div class="bd-brand"><b>MAU</b><div>Lead Scoring · Contatech</div></div>
+      <div class="bd-brand"><b>${esc(PERFIL.marca.nombre)}</b><div>${esc(PERFIL.marca.sub)}</div></div>
       <div class="bd-meta">Documento generado<br>${esc(fecha)}</div>
     </div>
     <div class="bd-title">${esc(b.titulo)}</div>
@@ -2006,7 +1983,7 @@ function renderBriefDoc(b) {
     <div class="bd-section"><h4>Acción sugerida</h4>
       <div class="bd-next">${esc(b.siguiente_paso.accion)}<br><a href="${esc(b.siguiente_paso.link)}" target="_blank" rel="noopener">${esc(b.siguiente_paso.link)}</a></div>
     </div>
-    <div class="bd-foot">Generado automáticamente por MAU Lead Scoring — uso interno del equipo comercial.</div>
+    <div class="bd-foot">${esc(PERFIL.marca.brief_pie)}</div>
   </div>`;
 }
 
@@ -2116,9 +2093,10 @@ async function loadReparto() {
     b.classList.toggle('active', b.dataset.metodo === repartoMetodo));
   // El subtitulo dice el metodo activo: que no diga «en serpiente» con Afinidad puesta.
   const sub = document.querySelector('#view-reparto .view-sub');
+  const cuales = FUNCIONES.puntaje ? 'Los leads mejor puntuados' : 'Los leads más antiguos';
   if (sub) sub.textContent = repartoMetodo === 'afinidad'
-    ? 'Los leads mejor puntuados que aún no tienen responsable, cada uno con quien mejor encaja.'
-    : 'Los leads mejor puntuados que aún no tienen responsable, repartidos en serpiente.';
+    ? `${cuales} que aún no tienen responsable, cada uno con quien mejor encaja.`
+    : `${cuales} que aún no tienen responsable, repartidos en serpiente.`;
   $('rp-aplicar').disabled = !repartoPlan.asignaciones.length;
 
   el.innerHTML = repartoCuerpo(repartoPlan, nadie ? [] : (dentro.length ? dentro : repartoEquipo));
@@ -2128,6 +2106,10 @@ function repartoCuerpo(p, dentro) {
   if (!dentro.length) {
     return `<div class="empty">${ico('users')}<p>No queda nadie en el reparto. Vuelve a incluir al menos a una persona.</p>
       <button type="button" class="btn btn-secondary btn-sm" onclick="repartoFuera.clear();loadReparto()">Incluir a todo el equipo</button></div>`;
+  }
+  if (!p.candidatos && !FUNCIONES.puntaje) {
+    return `<div class="empty">${ico('check-circle')}<p>No hay leads que repartir: todos los abiertos ya tienen responsable.</p>
+      <p class="hint">Entran aquí los leads sin responsable y sin cerrar, del más antiguo al más nuevo.</p></div>`;
   }
   if (!p.candidatos) {
     return `<div class="empty">${ico('check-circle')}<p>No hay leads que repartir: todos los puntuados ya tienen responsable.</p>
@@ -2175,7 +2157,7 @@ function repartoCuerpo(p, dentro) {
     : '';
   const cabecera = `<div class="notice" style="margin-bottom:14px">${ico('info')}<div class="notice-body">
     ${explicacion}
-    La suma de scores de la mejor y la de la peor cartera se diferencian en <b>${(p.brecha || 0).toFixed(2)}</b>.
+    <span class="fn-puntaje">La suma de scores de la mejor y la de la peor cartera se diferencian en <b>${(p.brecha || 0).toFixed(2)}</b>.</span>
     ${textoTope}${avisoPerfil}
   </div></div>`;
 
@@ -2187,7 +2169,7 @@ function repartoCuerpo(p, dentro) {
       <td class="num rp-pos">${a.posicion}</td>
       <td><a class="rp-lead" href="#detail/${esc(a.lead_id)}">${avatar(nombreLead(l), 'avatar-sm', a.lead_id)}
         <span><b>${esc(nombre)}</b>${l.company_name ? `<span class="hint"> · ${esc(l.company_name)}</span>` : ''}</span></a></td>
-      <td>${pct != null ? scoreRing(pct) : '<span class="hint">—</span>'}</td>
+      <td class="fn-puntaje">${pct != null ? scoreRing(pct) : '<span class="hint">—</span>'}</td>
       ${esAfinidad
         ? `<td class="rp-afin"><b>${a.afinidad != null ? (a.afinidad * 10).toFixed(1) : '—'}</b><span class="hint">${esc(a.porque || '')}</span></td>`
         : `<td class="num hint rp-ronda">${a.ronda}</td>`}
@@ -2204,12 +2186,12 @@ function repartoCuerpo(p, dentro) {
     <div class="card"><table class="table-plain"><tbody>${p.sin_asignar.map(l => `
       <tr><td><a class="rp-lead" href="#detail/${esc(l.lead_id)}">${avatar(nombreLead(l), 'avatar-sm', l.lead_id)}
         <span>${esc(nombreLead(l) || '+' + l.lead_id)}</span></a></td>
-        <td class="num" style="width:70px">${l.conversion_prob != null ? scoreRing(Math.round(l.conversion_prob * 100)) : ''}</td></tr>`).join('')}
+        <td class="num fn-puntaje" style="width:70px">${l.conversion_prob != null ? scoreRing(Math.round(l.conversion_prob * 100)) : ''}</td></tr>`).join('')}
     </tbody></table></div>` : '';
 
   return `<div class="kpi-grid">${tarjetas}</div>${cabecera}
     <div class="card"><div class="rp-scroll"><table class="table-plain">
-      <thead><tr><th class="num">#</th><th>Lead</th><th>Score</th>${esAfinidad ? '<th>Afinidad</th>' : '<th class="num rp-ronda">Ronda</th>'}<th>Responsable</th></tr></thead>
+      <thead><tr><th class="num">#</th><th>Lead</th><th class="fn-puntaje">Score</th>${esAfinidad ? '<th>Afinidad</th>' : '<th class="num rp-ronda">Ronda</th>'}<th>Responsable</th></tr></thead>
       <tbody>${filas}</tbody>
     </table></div></div>${espera}`;
 }
@@ -2295,7 +2277,7 @@ async function loadVendedores() {
   const escala = `<div class="vd-scale">Escala de 0 a ${d.escala}: <b>0</b> le cuesta · <b>${d.neutro}</b> igual que con cualquiera · <b>${d.escala}</b> es su fuerte.
     Las <span class="vd-nivel">A</span> se aplican a casi todos los leads; las <span class="vd-nivel">B</span> se activan pocas veces, pero cuentan cuando aparecen.</div>`;
 
-  el.innerHTML = aviso + escala + (d.items.length
+  el.innerHTML = aviso + (FUNCIONES.afinidad ? escala : '') + (d.items.length
     ? d.items.map(v => tarjetaVendedor(v, d)).join('')
     : `<div class="empty">${ico('users')}<p>No hay vendedores en el reparto (REPARTO_VENDEDORES).</p></div>`);
 }
@@ -2316,10 +2298,10 @@ function tarjetaVendedor(v, d) {
   return `<div class="card vd-card" data-vendedor="${esc(v.vendedor)}">
     <div class="vd-head">
       ${avatar(cap(v.vendedor), 'avatar-lg')}
-      <div class="vd-who"><b>${esc(cap(v.vendedor))}</b><span class="hint">${estado}</span></div>
+      <div class="vd-who"><b>${esc(cap(v.vendedor))}</b><span class="hint fn-afinidad">${estado}</span></div>
       <span class="hint">${v.abiertos} lead${v.abiertos === 1 ? '' : 's'} abierto${v.abiertos === 1 ? '' : 's'}</span>
     </div>
-    <div class="vd-grid">${grupos}</div>
+    <div class="vd-grid fn-afinidad">${grupos}</div>
     <div class="vd-foot">
       <label class="vd-cap">Tope de leads abiertos
         <input type="number" min="0" step="1" id="vd-cap-${esc(v.vendedor)}"
