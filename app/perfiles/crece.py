@@ -179,7 +179,7 @@ SYSTEM_PROMPT = (
     "Recibiras la transcripcion de una conversacion real de WhatsApp entre un posible cliente "
     "y el equipo comercial (turnos LEAD, BOT y AGENTE humano). Extrae UNICAMENTE los datos "
     "respaldados por el texto. Reglas estrictas:\n"
-    "- La primera linea del LEAD suele ser el texto precargado del anuncio: NO la escribio el.\n"
+    "- La primera linea del LEAD suele ser el texto precargado del anuncio o del enlace de la web o las redes: NO la escribio el.\n"
     "- NUNCA inventes ni infieras numeros. 'trabajadores' y 'comprobantes_mes' solo se llenan "
     "si el lead dio una cifra explicita; si no, dejalos en null.\n"
     "- Usa unicamente los valores permitidos en cada enum; si no aplica o no se sabe, deja null.\n"
