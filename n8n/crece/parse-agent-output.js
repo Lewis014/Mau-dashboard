@@ -6,6 +6,9 @@
 // Los motivos que el dashboard reconoce (MOTIVOS_URGENTES de app/perfiles/crece.py). Cualquier otro
 // valor se descarta: un motivo que el dashboard no conoce mandaria un correo sin explicacion.
 const MOTIVOS_URGENTES = [];
+// Los tipos de cliente que guarda el dashboard en segmento (enum de EXTRACT_TOOL en
+// app/perfiles/crece.py): el extractor del dashboard escribe la misma columna con los mismos valores.
+const TIPOS_CLIENTE = [];
 // Enlace de la agenda de Crece. Vacio = no hay agenda y el siguiente paso no se marca solo.
 const AGENDA_URL = '';
 
@@ -43,6 +46,7 @@ for (const item of $input.all()) {
   const d = leadData || {};
   const urgente = MOTIVOS_URGENTES.includes(texto(d.urgente)) ? texto(d.urgente) : '';
   if (texto(d.urgente) && !urgente) console.warn('Motivo urgente desconocido, se descarta:', texto(d.urgente));
+  const segmento = TIPOS_CLIENTE.includes(texto(d.tipo_cliente)) ? texto(d.tipo_cliente) : '';
 
   outputItems.push({
     json: {
@@ -52,7 +56,7 @@ for (const item of $input.all()) {
       company_name:     texto(d.company_name),
       tax_id:           texto(d.tax_id),
       industry:         texto(d.industry),
-      tipo_lead:        texto(d.tipo_lead),
+      segmento,
       interest:         texto(d.interest),
       siguiente_accion: texto(d.siguiente_accion),
       urgente,

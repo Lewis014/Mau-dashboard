@@ -33,7 +33,7 @@ const filas = [
   ['🏢 Empresa', lead.company_name],
   ['🆔 RUC', lead.tax_id],
   ['🏭 Rubro', lead.industry],
-  ['👥 Tipo de cliente', lead.tipo_lead],
+  ['👥 Tipo de cliente', lead.segmento],
   ['💡 Servicios', servicios],
   ['➡️ Siguiente acción', lead.siguiente_accion],
   ['🚨 Aviso', MOTIVOS[lead.urgente] || ''],

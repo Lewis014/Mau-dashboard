@@ -119,7 +119,7 @@ if (Number((body.conversation || {}).inbox_id || body.inbox?.id) !== BANDEJA_CRE
 SQL_UPSERT = """-- Lead de Crece (n8n/crece/build_flujo.py). Parametros: ver queryReplacement.
 INSERT INTO leads_dataset AS l (
   lead_id, session_id, contact_name, email, company_name, tax_id, wa_display_name, industry,
-  tipo_lead, qualified, canal, utm_source, utm_campaign,
+  segmento, qualified, canal, utm_source, utm_campaign,
   siguiente_paso, siguiente_paso_fecha, siguiente_paso_autor, siguiente_paso_at,
   prioridad, prioridad_motivo, prioridad_at, captured_at, updated_at)
 VALUES (
@@ -140,7 +140,7 @@ ON CONFLICT (lead_id) DO UPDATE SET
   tax_id          = COALESCE(EXCLUDED.tax_id, l.tax_id),
   wa_display_name = COALESCE(EXCLUDED.wa_display_name, l.wa_display_name),
   industry        = COALESCE(EXCLUDED.industry, l.industry),
-  tipo_lead       = COALESCE(EXCLUDED.tipo_lead, l.tipo_lead),
+  segmento        = COALESCE(EXCLUDED.segmento, l.segmento),
   qualified       = EXCLUDED.qualified OR COALESCE(l.qualified, false),
   utm_source      = COALESCE(l.utm_source, EXCLUDED.utm_source),
   utm_campaign    = COALESCE(l.utm_campaign, EXCLUDED.utm_campaign),
@@ -164,7 +164,7 @@ SQL_UPSERT = SQL_UPSERT.format(
 PARAMS_UPSERT = (
     "={{ [ $json.phone, " + json.dumps(PERFIL.SESSION_PREFIX) + " + $json.phone, $json.contact_name || '', "
     "$json.email || '', $json.company_name || '', $json.tax_id || '', $json.wa_display_name || '', "
-    "$json.industry || '', $json.tipo_lead || '', $json.qualified === true, $json.utmSource || 'organic', "
+    "$json.industry || '', $json.segmento || '', $json.qualified === true, $json.utmSource || 'organic', "
     "$json.utmCampaign || '', $json.siguientePaso || '', $json.urgente || '' ] }}"
 )
 
@@ -227,6 +227,11 @@ def leer(nombre: str) -> str:
     return (AQUI / nombre).read_text(encoding="utf-8")
 
 
+def tipos_cliente() -> list[str]:
+    """Los valores de segmento del extractor del dashboard: el agente escribe la misma columna."""
+    return [v for v in PERFIL.EXTRACT_TOOL["input_schema"]["properties"]["segmento"]["enum"] if v]
+
+
 def servicios() -> dict:
     return {k: d["nombre"] for k, d in PERFIL.MODULOS.items()}
 
@@ -242,10 +247,14 @@ def armar_prompt(agenda: str) -> str:
     prompt = (sin_comentarios(leer("system-prompt.md"))
               .replace("{{MARCA}}", PERFIL.MARCA["nombre"])
               .replace("{{SERVICIOS}}", lista)
-              .replace("{{AGENDA}}", paso))
+              .replace("{{AGENDA}}", paso)
+              .replace("{{TIPOS_CLIENTE}}", ", ".join(f'"{t}"' for t in tipos_cliente())))
     # El system message es una expresion de n8n ('=' al inicio): un {{ suelto se evaluaria.
     if "{{" in prompt or "}}" in prompt:
         raise SystemExit("system-prompt.md: quedo un marcador sin reemplazar")
+    for tipo in tipos_cliente():
+        if f'"{tipo}"' not in prompt:
+            raise SystemExit(f"system-prompt.md no lista el tipo de cliente «{tipo}»")
     for motivo in PERFIL.MOTIVOS_URGENTES:
         if f'"{motivo}"' not in prompt:
             raise SystemExit(f"system-prompt.md no explica el motivo urgente «{motivo}» de app/perfiles/crece.py")
@@ -373,7 +382,8 @@ def construir(a, v4: dict) -> tuple[dict, list[str]]:
         "format-lead-context.js")
     P("Parse Agent Output")["jsCode"] = leer("limpiar-whatsapp.js") + "\n" + inyectar(
         leer("parse-agent-output.js"),
-        {"MOTIVOS_URGENTES": list(PERFIL.MOTIVOS_URGENTES), "AGENDA_URL": a.agenda},
+        {"MOTIVOS_URGENTES": list(PERFIL.MOTIVOS_URGENTES), "TIPOS_CLIENTE": tipos_cliente(),
+         "AGENDA_URL": a.agenda},
         "parse-agent-output.js")
 
     # ── Guardado del lead ────────────────────────────────────────────────────────────────
@@ -558,6 +568,13 @@ def revisar(wf: dict, v4: dict) -> list[str]:
         errores.append("la memoria no usa el prefijo de sesion del perfil")
     if PERFIL.SESSION_PREFIX not in N["Leads Dataset — Upsert"]["parameters"]["options"]["queryReplacement"]:
         errores.append("el upsert no usa el prefijo de sesion del perfil")
+    # n8n (executionOrder v1) corre las ramas de arriba abajo en el lienzo, cada una hasta el final.
+    # Primero la respuesta al cliente; despues el guardado, que sin onError corta la ejecucion si
+    # falla; al final la espera de 60 s antes de la nota.
+    ramas = [c["node"] for g in wf["connections"].get("Parse Agent Output", {}).get("main", []) for c in g]
+    orden = sorted(ramas, key=lambda r: (N[r]["position"][1], N[r]["position"][0]))
+    if orden != ["Has Reply?", "Leads Dataset — Upsert", "Redis Set Last TS"]:
+        errores.append(f"Parse Agent Output: las ramas correrian en este orden: {orden}")
     prompt = N["AI Sales Agent"]["parameters"]["options"]["systemMessage"]
     if "{{" in prompt or "<!--" in prompt:
         errores.append("el prompt tiene un marcador o un comentario sin quitar")

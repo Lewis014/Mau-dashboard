@@ -112,7 +112,7 @@ Para no pisar a MAU, el flujo de Crece usa lo suyo:
 | Credenciales de Postgres, Chatwoot, Anthropic y OpenAI | Las de MAU | Propias. El script rechaza las de MAU |
 | Redis, Qdrant y MinIO | | Compartidas: mismo servidor, otras claves |
 
-El agente usa el mismo modelo que el de MAU (Claude Haiku 4.5). Guarda en `leads_dataset` solo lo que sabe en el turno: contacto, tipo de cliente, si quedó calificado, el anuncio de origen (UTM), el siguiente paso cuando manda la agenda y el motivo urgente (`prioridad_motivo`). La calificación fina la llena el dashboard al leer la conversación. El aviso urgente sale una vez por motivo: repetirlo en otro turno no manda otro correo.
+El agente usa el mismo modelo que el de MAU (Claude Haiku 4.5). Guarda en `leads_dataset` solo lo que sabe en el turno: contacto, tipo de cliente (en `segmento`, con los mismos valores que el extractor del dashboard), si quedó calificado, el anuncio de origen (UTM), el siguiente paso cuando manda la agenda y el motivo urgente (`prioridad_motivo`). La calificación fina la llena el dashboard al leer la conversación. El aviso urgente sale una vez por motivo: repetirlo en otro turno no manda otro correo.
 
 ### Armar e importar
 
@@ -132,7 +132,7 @@ El agente usa el mismo modelo que el de MAU (Claude Haiku 4.5). Guarda en `leads
 3. **Base de conocimiento.** Subir los archivos de `salida/kb/` a MinIO, bucket `knowledge-base`, carpeta `crece/`.
 4. **Importar.** En n8n, crear un flujo nuevo e importar el JSON con «Import from File». Nunca importarlo sobre el V4. El flujo entra apagado y con el nombre `AI Sales Agent — Crece Group`.
 5. **Webhook de Chatwoot.** En la cuenta de Crece, en Settings → Integrations → Webhooks, agregar la URL de n8n con la ruta `/webhook/crece-chatwoot-events` y el evento «Message created». El webhook de MAU queda en la cuenta 1, como está.
-6. **Encender y cargar la base de conocimiento.** Encender el flujo y llamar una vez a `/webhook/crece-minio-doc-injector` (GET). La primera carga crea la colección. Después se recarga sola cada medianoche.
+6. **Encender y cargar la base de conocimiento.** El dashboard de Crece tiene que haber arrancado al menos una vez antes: es el que crea la tabla `leads_dataset` en la base `crece`. Sin ella, el guardado del lead falla y la ejecución queda en error, aunque el cliente igual recibe la respuesta. Encender el flujo y llamar una vez a `/webhook/crece-minio-doc-injector` (GET). La primera carga crea la colección. Después se recarga sola cada medianoche.
 7. **Probar** con un número de prueba (`TEST_LEADS` en `.env.crece`) antes de prender los anuncios.
 
 Publicar o encender un flujo en esta instalación pide reiniciar n8n (`docker restart n8n`). Eso corta el bot de MAU mientras n8n vuelve a levantar, así que se hace en una hora de poco tráfico.

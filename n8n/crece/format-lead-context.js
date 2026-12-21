@@ -24,7 +24,7 @@ const fields = [
   ['RUC',                        val(lead.tax_id)],
   ['Correo',                     val(lead.email)],
   ['Rubro',                      val(lead.industry)],
-  ['Tipo de cliente',            val(lead.tipo_lead)],
+  ['Tipo de cliente',            val(lead.segmento)],
   ['Régimen',                    val(lead.regimen)],
   ['Trabajadores',               val(lead.trabajadores)],
   ['Comprobantes al mes',        val(lead.comprobantes_mes)],

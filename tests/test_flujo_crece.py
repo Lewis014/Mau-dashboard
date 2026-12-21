@@ -108,11 +108,13 @@ def test_el_revisor_encuentra_lo_de_mau(flujo, v4):
     wf = json.loads(json.dumps(flujo[0]))
     _nodo(wf, "Postgres Chat Memory")["parameters"]["sessionKey"] = "=sales-bot-{{ $json.x }}"
     _nodo(wf, "Redis Del Buffer")["parameters"]["key"] = "=ws:buffer:{{ $json.x }}"
+    _nodo(wf, "Leads Dataset — Upsert")["position"][1] = 0
     wf["connections"]["Agent Assigned?"]["main"][1].append({"node": "No existe", "type": "main", "index": 0})
     errores = " | ".join(b.revisar(wf, v4))
     assert "memoria del bot de MAU" in errores
     assert "Redis Del Buffer: clave de Redis sin el prefijo" in errores
     assert "No existe: el destino no existe" in errores
+    assert "las ramas correrian en este orden" in errores
 
 
 def test_no_acepta_credenciales_ni_cuenta_de_mau(v4):
@@ -145,6 +147,8 @@ def test_el_prompt_explica_motivos_y_servicios_del_perfil(flujo):
         assert f'"{motivo}"' in prompt
     for servicio in b.PERFIL.MODULOS.values():
         assert servicio["nombre"] in prompt
+    for tipo in b.tipos_cliente():
+        assert f'"{tipo}"' in prompt
 
 
 @con_node
@@ -222,17 +226,18 @@ def _parse(flujo, tmp_path, respuesta):
 def test_parse_separa_la_respuesta_del_json(flujo, tmp_path):
     lead, _ = _parse(flujo, tmp_path, 'Hola Ana, **te ayudo** con la SUNAFIL.\n\n'
                      '{"qualified":true,"contact_name":"Ana","email":"ana@x.pe","interest":"contabilidad",'
-                     '"urgente":"pide_persona"}')
+                     '"urgente":"pide_persona","tipo_cliente":"empresa"}')
     assert lead["handOffText"] == "Hola Ana, *te ayudo* con la SUNAFIL."
     assert lead["hasReply"] is True and lead["qualified"] is True
     assert lead["contact_name"] == "Ana" and lead["urgente"] == "pide_persona"
     assert lead["utmSource"] == "meta" and lead["siguientePaso"] == ""
+    assert lead["segmento"] == "empresa"
 
 
 @con_node
 def test_parse_descarta_un_motivo_desconocido(flujo, tmp_path):
-    lead, avisos = _parse(flujo, tmp_path, 'Listo.\n{"urgente":"llamar_ya"}')
-    assert lead["urgente"] == ""
+    lead, avisos = _parse(flujo, tmp_path, 'Listo.\n{"urgente":"llamar_ya","tipo_cliente":"caliente"}')
+    assert lead["urgente"] == "" and lead["segmento"] == ""
     assert any("llamar_ya" in a for a in avisos)
 
 
@@ -269,7 +274,7 @@ def test_format_lead_context(flujo, tmp_path):
 def test_la_nota_sale_una_vez_y_solo_si_esta_calificado(flujo, tmp_path):
     datos = {"input": [{}], "nodos": {
         "Parse Agent Output": [{"qualified": True, "contact_name": "Ana", "phone": "51911222333",
-                                "interest": "contabilidad", "urgente": "pide_reunion"}],
+                                "interest": "contabilidad", "urgente": "pide_reunion", "segmento": "empresa"}],
         "Chatwoot — Process Contact": [{"conversationId": 71}],
         "Chatwoot — Get Conversations": [{"payload": [{"id": 71, "custom_attributes": {}}]}]}}
     nota = _correr(flujo[1], "Chatwoot — Preparar Nota", datos, tmp_path)["salida"]
@@ -277,6 +282,7 @@ def test_la_nota_sale_una_vez_y_solo_si_esta_calificado(flujo, tmp_path):
     contenido = nota[0]["json"]["content"]
     assert "Lead calificado — Crece Group" in contenido
     assert "+51911222333" in contenido and "Contabilidad mensual" in contenido
+    assert "Tipo de cliente: empresa" in contenido
     datos["nodos"]["Chatwoot — Get Conversations"] = [{"payload": [
         {"id": 71, "custom_attributes": {"nota_lead_calificado": "2026-12-20 10:00"}}]}]
     assert _correr(flujo[1], "Chatwoot — Preparar Nota", datos, tmp_path)["salida"] == []
