@@ -329,6 +329,12 @@ def servicios() -> dict:
     return {k: d["nombre"] for k, d in PERFIL.MODULOS.items()}
 
 
+def motivos_agente() -> dict:
+    """Los avisos como los lee el agente en la memoria del cliente. Que es prioritario no se le dice:
+    lo repetia al cliente."""
+    return {**PERFIL.MOTIVOS_URGENTES, "lead_prioritario": "Sí, un asesor lo va a contactar"}
+
+
 def armar_prompt(agenda: str) -> str:
     lista = "\n".join(f"- {d['nombre']} (clave: {k}): {d['desc']}" for k, d in PERFIL.MODULOS.items())
     kb = "\n\n".join(t.strip() for t in armar_kb().values())
@@ -336,7 +342,7 @@ def armar_prompt(agenda: str) -> str:
         paso = (f"- Para agendar, comparte este enlace: {agenda}. El cliente elige el día y la hora; "
                 "tú nunca confirmas una hora.")
     else:
-        paso = ("- Todavía no hay enlace de agenda. Cuando el cliente quiera la reunión, dile que un asesor "
+        paso = ("- No hay agenda ni enlace para reservar: nunca los menciones. Cuando el cliente quiera la reunión, dile que un asesor "
                 "le escribe hoy para coordinar el día y la hora, y pon \"pide_reunion\" en urgente.")
     prompt = (sin_comentarios(leer("system-prompt.md"))
               .replace("{{MARCA}}", PERFIL.MARCA["nombre"])
@@ -538,7 +544,7 @@ def construir(a, v4: dict) -> tuple[dict, list[str]]:
     # ── Agente ───────────────────────────────────────────────────────────────────────────
     P("AI Sales Agent")["options"]["systemMessage"] = "=" + armar_prompt(a.agenda)
     P("Format Lead Context")["jsCode"] = inyectar(
-        leer("format-lead-context.js"), {"SERVICIOS": servicios(), "MOTIVOS": PERFIL.MOTIVOS_URGENTES,
+        leer("format-lead-context.js"), {"SERVICIOS": servicios(), "MOTIVOS": motivos_agente(),
                                          "SEGUIMIENTO": mensajes_seguimiento(a.agenda)},
         "format-lead-context.js")
     P("Parse Agent Output")["jsCode"] = leer("limpiar-whatsapp.js") + "\n" + inyectar(

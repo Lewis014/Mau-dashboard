@@ -323,6 +323,10 @@ def test_format_lead_context(flujo, tmp_path):
     assert "Contabilidad mensual, Planilla" in texto
     assert b.PERFIL.MOTIVOS_URGENTES["pide_persona"] in texto
     assert texto.endswith("hola de nuevo")
+    # Que es prioritario es interno: el agente lo repetia al cliente.
+    datos["nodos"]["Leads Dataset — Read Current"][0]["prioridad_motivo"] = "lead_prioritario"
+    texto = _correr(flujo[1], "Format Lead Context", datos, tmp_path)["salida"][0]["json"]["text"]
+    assert "Ya se avisó al equipo: Sí" in texto and "rioritario" not in texto and "agenda" not in texto
     datos["nodos"]["Leads Dataset — Read Current"] = [{}]
     assert _correr(flujo[1], "Format Lead Context", datos, tmp_path)["salida"][0]["json"]["text"] == "hola de nuevo"
 

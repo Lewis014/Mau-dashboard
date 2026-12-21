@@ -336,7 +336,7 @@ CAMPANA_DUENO = ""
 MOTIVOS_URGENTES = {
     "pide_persona": "Pidió hablar con una persona. El agente le dijo que lo contactan hoy",
     "pide_reunion": "Pidió una reunión: confirmarle el día y la hora",
-    "lead_prioritario": "Lead prioritario según la calificación de Crece. Ya tiene el enlace de la agenda",
+    "lead_prioritario": "Lead prioritario según la calificación de Crece: contactarlo hoy",
 }
 # Todos son de la campaña: el plazo «2 horas hábiles» era de la feria de MAU.
 MOTIVOS_CAMPANA = set(MOTIVOS_URGENTES)
