@@ -9,3 +9,5 @@ __pycache__/
 !mau-mcp/*.md
 /ml
 /mau-mcp
+# Variables de la instancia de Crece (docker-compose.crece.yml): llevan claves.
+.env.crece

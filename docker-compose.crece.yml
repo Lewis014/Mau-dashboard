@@ -1,0 +1,33 @@
+# Instancia de Crece Group: el mismo codigo que la de MAU con PERFIL=crece, su propia base y
+# su propia cuenta de Chatwoot. Corre al lado de la de MAU sin tocarla:
+#
+#   docker compose -p crece-dashboard -f docker-compose.crece.yml up -d --build
+#
+# El nombre de proyecto propio (name / -p) es lo que impide que compose tome el contenedor de
+# MAU por huerfano: con el mismo proyecto, un --remove-orphans lo bajaria. Las variables salen
+# de .env.crece (ver .env.crece.example), nunca del .env de MAU. Guia: docs/instancia-crece.md.
+name: crece-dashboard
+
+services:
+  dashboard:
+    build: .
+    container_name: crece-dashboard
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CRECE_PUERTO:-8001}:8000"
+    env_file: .env.crece
+    environment:
+      PERFIL: crece
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      # Lo que es de MAU no corre aqui: el perfil ya lo apaga, y sin estas llaves tampoco
+      # habria con que, aunque alguien copie el .env de MAU por error.
+      MAUWEB_API_TOKEN: ""
+      OPENAI_API_KEY: ""
+    networks:
+      - bot-network
+
+networks:
+  bot-network:
+    external: true
+    name: contatech-aegis_bot-network
