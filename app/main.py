@@ -1437,6 +1437,7 @@ def _filtros_leads(
     has_transcript: Optional[str], seguimiento: Optional[str],
     desde: Optional[str], hasta: Optional[str],
     prioridad: Optional[str] = None, campana: Optional[str] = None,
+    fuente: Optional[str] = None,
 ) -> tuple[str, list]:
     """Traduce los filtros de la barra a un WHERE con sus argumentos.
 
@@ -1476,6 +1477,11 @@ def _filtros_leads(
         conditions.append("prioridad IS NOT NULL")
     if campana == "pbf":   # origen solo lo escribe el bot de la feria
         conditions.append("origen IS NOT NULL")
+    if fuente == "sin_identificar":
+        conditions.append("fuente_anuncio IS NULL")
+    elif fuente:
+        conditions.append(f"fuente_anuncio = ${len(args) + 1}")
+        args.append(fuente)
     _busqueda(q, conditions, args)
     _seguimiento(seguimiento, conditions, args)
     # Buscar IGNORA el rango de fechas. Que un telefono no aparezca porque el dashboard
@@ -1500,6 +1506,7 @@ async def list_leads(
     hasta: Optional[str] = Query(None),
     prioridad: Optional[str] = Query(None, description="urgente | alta | media | baja | con"),
     campana: Optional[str] = Query(None, description="pbf = leads de la feria PBF 2026"),
+    fuente: Optional[str] = Query(None, description="Origen del lead (fuente_anuncio) o sin_identificar"),
     sort: str = Query("recientes"),
     limit: int = Query(50, le=200),
     offset: int = Query(0, ge=0),
@@ -1508,7 +1515,7 @@ async def list_leads(
     pool = db.get_pool()
     where, args = _filtros_leads(q, tags, sin_etiquetas, plan_estado, outcome,
                                  qualified, has_transcript, seguimiento, desde, hasta,
-                                 prioridad, campana)
+                                 prioridad, campana, fuente)
     order_by = ORDER_BY.get(sort, ORDER_BY["recientes"])
 
     total = await pool.fetchval(f"SELECT COUNT(*) FROM leads_dataset {where}", *args)
@@ -1591,6 +1598,7 @@ async def export_leads_csv(
     hasta: Optional[str] = Query(None),
     prioridad: Optional[str] = Query(None),
     campana: Optional[str] = Query(None),
+    fuente: Optional[str] = Query(None),
     sort: str = Query("recientes"),
     _=Depends(check_auth),
 ):
@@ -1606,7 +1614,7 @@ async def export_leads_csv(
     """
     where, args = _filtros_leads(q, tags, sin_etiquetas, plan_estado, outcome,
                                  qualified, has_transcript, seguimiento, desde, hasta,
-                                 prioridad, campana)
+                                 prioridad, campana, fuente)
     columnas = ", ".join(col for _, col, _f in EXPORT_COLUMNAS)
     sql = (f"SELECT {columnas} FROM leads_dataset {where} "
            f"ORDER BY {ORDER_BY.get(sort, ORDER_BY['recientes'])}")

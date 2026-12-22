@@ -85,6 +85,13 @@ def _validar() -> None:
     if PERFIL.FUNCIONES.get("plan_mau", True) and "free_trial" not in estados:
         raise RuntimeError(f"perfil {PERFIL_ID}: plan_mau escribe free_trial y el grupo "
                            f"estado no la trae")
+    # Opcional: el origen automatico del lead. El nombre va a la base, al filtro y al HTML.
+    origenes = [o["nombre"] for o in getattr(PERFIL, "ORIGENES", [])]
+    if len(set(origenes)) != len(origenes):
+        raise RuntimeError(f"perfil {PERFIL_ID}: ORIGENES repite un nombre")
+    for o in getattr(PERFIL, "ORIGENES", []):
+        if not re.fullmatch(r"\w[\w ]*", o["nombre"]) or o.get("color") not in COLORES:
+            raise RuntimeError(f"perfil {PERFIL_ID}: origen mal formado {o!r}")
     for cab, col, fmt in PERFIL.EXPORT_COLUMNAS:
         # La columna va tal cual en el SELECT del CSV: solo nombres simples.
         if not SLUG.fullmatch(col) or fmt not in FORMATOS_CSV or not cab:
@@ -115,7 +122,7 @@ def datos_front() -> dict:
     Nada de esto es secreto: hasta ahora vivia escrito en app/static/app.js, que se sirve
     sin sesion. No lleva correos, claves ni nada de la configuracion del servidor.
     """
-    return {
+    datos = {
         "id": PERFIL.ID,
         "marca": dict(PERFIL.MARCA),
         "funciones": dict(FUNCIONES),
@@ -123,3 +130,7 @@ def datos_front() -> dict:
         "campos_detalle": PERFIL.CAMPOS_DETALLE,
         "etiqueta_lista": getattr(PERFIL, "ETIQUETA_LISTA", ""),
     }
+    # Solo si el perfil los declara: sin ellos no hay filtro ni lista de origen en pantalla.
+    if (origenes := getattr(PERFIL, "ORIGENES", None)):
+        datos["origenes"] = [{"v": o["nombre"], "c": o["color"]} for o in origenes]
+    return datos

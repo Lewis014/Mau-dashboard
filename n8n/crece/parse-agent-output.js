@@ -65,8 +65,9 @@ for (const item of $input.all()) {
       noContactar:      d.no_contactar === true || d.no_contactar === 'true',
       phone:            identity.phoneNumber,
       wa_display_name:  identity.waDisplayName,
-      utmSource:        identity.utmSource || 'organic',
-      utmCampaign:      identity.utmCampaign || '',
+      // De donde llego (n8n/crece/origen.js). Vacio = no se reconocio.
+      fuente:           identity.fuente || '',
+      anuncio:          identity.anuncio || '',
       handOffText:      handOffMessage,
       hasReply,
       // Se mando el enlace de la agenda: el upsert deja el siguiente paso para el equipo.

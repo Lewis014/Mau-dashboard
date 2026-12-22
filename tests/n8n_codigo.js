@@ -27,7 +27,7 @@ if (datos.ahora) {
 
 const items = (lista) => (lista || []).map(json => ({ json }));
 const entrada = items(datos.input);
-const $input = { all: () => entrada, first: () => entrada[0] };
+const $input = { all: () => entrada, first: () => entrada[0], item: entrada[0] };
 const $ = (otro, i = 0) => {
   if (!(otro in (datos.nodos || {}))) throw new Error(`El nodo lee ${otro} y la prueba no lo trae`);
   const salida = items(datos.nodos[otro]);

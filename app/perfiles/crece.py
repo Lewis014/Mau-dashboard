@@ -49,12 +49,29 @@ ETIQUETAS = [
     {"key": "responsable", "label": "Responsable", "tags": [
         {"v": r, "l": r.capitalize(), "c": "slate"} for r in RESPONSABLES
     ]},
-    # EJEMPLO: de donde llego el lead.
+    # Lo que el origen automatico (ORIGENES) no puede saber: lo marca el equipo.
     {"key": "canal", "label": "Canal", "tags": [
-        {"v": "meta",     "l": "Meta",     "c": "brown"},
-        {"v": "organico", "l": "Orgánico", "c": "brown"},
         {"v": "referido", "l": "Referido", "c": "brown"},
     ]},
+]
+
+# De donde llego el lead. Lo escribe el flujo n8n en fuente_anuncio (con el nombre tal cual) y se
+# queda con el primero que reconoce; el dashboard lo cuenta y lo filtra.
+#   - El anuncio se reconoce por los datos que Meta manda con el mensaje (referral), que Chatwoot
+#     guarda: funciona aunque el cliente cambie el texto. Su titulo y su id van en utm_campaign.
+#   - Los demas, por el texto precargado de su enlace de WhatsApp: cada uno lleva el suyo, y si el
+#     cliente lo borra el lead queda sin identificar.
+# EJEMPLO: los sitios y los textos los confirma Crece. Cambiar un texto pide volver a armar el
+# flujo Y cambiar el enlace publicado (build_flujo.py --numero los imprime).
+ORIGEN_ANUNCIO = "Anuncio"
+ORIGENES = [
+    {"nombre": ORIGEN_ANUNCIO, "color": "purple", "texto": ""},
+    {"nombre": "Web",          "color": "blue",
+     "texto": "Hola, vi su página web y quiero información"},
+    {"nombre": "Facebook",     "color": "indigo",
+     "texto": "Hola, los vi en Facebook y quiero información"},
+    {"nombre": "Instagram",    "color": "orange",
+     "texto": "Hola, los vi en Instagram y quiero información"},
 ]
 
 # Del final hacia atras: la primera que aparezca es el estado principal (outcome).
@@ -115,7 +132,8 @@ EXPORT_COLUMNAS = [
     ("etiquetas",            "outcome_tags",         "lista"),
     ("siguiente_paso",       "siguiente_paso",       "texto"),
     ("siguiente_paso_fecha", "siguiente_paso_fecha", "fecha"),
-    ("anuncio",              "fuente_anuncio",       "texto"),
+    ("origen",               "fuente_anuncio",       "texto"),
+    ("anuncio",              "utm_campaign",         "texto"),
     ("canal",                "canal",                "texto"),
     ("mensajes",             "message_count",        "texto"),
     ("fecha_captura",        "captured_at",          "fecha_hora_local"),
@@ -161,7 +179,8 @@ CAMPOS_DETALLE = [
     ["ciudad", "Ciudad"], ["industry", "Rubro"], ["quien_lleva", "Quién lleva la contabilidad"],
     ["meses_atrasado", "Meses atrasado"], ["dolor_principal", "Qué necesita"],
     ["objecion", "Objeción"], ["urgencia", "Urgencia"], ["tipo_lead", "Tipo de lead"],
-    ["fuente_anuncio", "Anuncio"], ["message_count", "N° mensajes"],
+    ["fuente_anuncio", "Origen"], ["utm_campaign", "Anuncio"],
+    ["message_count", "N° mensajes"],
     ["prioridad", "Prioridad"], ["prioridad_motivo", "Motivo de la prioridad"],
 ]
 
@@ -252,12 +271,12 @@ FEATURE_COLS = [
 COLUMNAS_LISTA = ("modulos_interes",)
 
 # Las que la tabla no trae. quien_lleva, meses_atrasado, facturacion_anual y comprobantes_mes
-# ya las agrega el arranque (columnas de la campaña de MAU) y se reusan. utm_source y utm_campaign
-# las escribe el flujo n8n de Crece (n8n/crece/build_flujo.py), de los datos del anuncio en Chatwoot.
+# ya las agrega el arranque (columnas de la campaña de MAU) y se reusan. utm_campaign (el anuncio)
+# la escribe el flujo n8n de Crece (n8n/crece/build_flujo.py), igual que fuente_anuncio.
 # Las cuatro ultimas son del seguimiento automatico (mismo script): el agente escribe
 # ultimo_mensaje_lead_at en cada turno; el seguimiento, las otras tres.
 COLUMNAS_PROPIAS = ("regimen text", "trabajadores integer", "ciudad text",
-                    "utm_source text default 'organic'", "utm_campaign text default ''",
+                    "utm_campaign text default ''",
                     "ultimo_mensaje_lead_at timestamptz", "followup_step integer not null default 0",
                     "followup_sent_at timestamptz", "window_closed_at timestamptz")
 

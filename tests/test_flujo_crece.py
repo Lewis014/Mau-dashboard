@@ -269,10 +269,77 @@ def test_process_contact_usa_la_bandeja_del_evento(flujo, tmp_path):
     assert r["agentAssigned"] is False
 
 
+# ── El origen del lead ───────────────────────────────────────────────────────────────────
+
+def _origen(flujo, tmp_path, contenido, referral=None):
+    evento = _evento()
+    evento["body"]["content"] = contenido
+    evento["body"]["content_attributes"] = {"referral": referral} if referral else {}
+    r = _correr(flujo[1], "Message Extractor", {"input": [evento]}, tmp_path)["salida"][0]["json"]
+    return r["fuente"], r["anuncio"]
+
+
+@con_node
+def test_el_origen_sale_del_texto_de_cada_enlace(flujo, tmp_path):
+    for o in b.PERFIL.ORIGENES:
+        if o["texto"]:
+            assert _origen(flujo, tmp_path, o["texto"]) == (o["nombre"], "")
+    # El cliente cambia tildes, mayusculas o signos, y agrega lo suyo.
+    assert _origen(flujo, tmp_path, "HOLA vi su pagina web, y quiero informacion!! soy Ana") == ("Web", "")
+    assert _origen(flujo, tmp_path, "Hola, quiero información") == ("", "")
+    assert _origen(flujo, tmp_path, "hola vi su página web y quiero informaciones") == ("", "")
+
+
+@con_node
+def test_el_anuncio_se_reconoce_aunque_cambien_el_texto(flujo, tmp_path):
+    ad = {"source_type": "ad", "source_id": "1203", "headline": "Contabilidad MYPE", "ctwa_clid": "x"}
+    assert _origen(flujo, tmp_path, "buenas", ad) == ("Anuncio", "Contabilidad MYPE (1203)")
+    # Los datos de Meta mandan sobre el texto.
+    assert _origen(flujo, tmp_path, b.PERFIL.ORIGENES[1]["texto"], ad)[0] == "Anuncio"
+    assert _origen(flujo, tmp_path, "buenas", {"source_id": "1203"}) == ("Anuncio", "1203")
+    post = {"source_type": "post", "source_id": "9", "source_url": "https://www.instagram.com/p/x"}
+    assert _origen(flujo, tmp_path, "buenas", post) == ("Instagram", "")
+    assert _origen(flujo, tmp_path, "buenas", {**post, "source_url": "https://fb.me/x"}) == ("Facebook", "")
+    assert _origen(flujo, tmp_path, "buenas", {}) == ("", "")
+
+
+@con_node
+def test_el_origen_no_se_pierde_si_escribe_varios_mensajes_seguidos(flujo, tmp_path):
+    def buffer(*mensajes):
+        datos = {"input": [{"message": [json.dumps(m) for m in mensajes]}]}
+        r = _correr(flujo[1], "Debounce Message", datos, tmp_path)["salida"]
+        return (r[0] if isinstance(r, list) else r)
+    primero = {"messageText": "a", "messageId": 1, "fuente": "Web", "anuncio": ""}
+    segundo = {"messageText": "b", "messageId": 2, "fuente": "", "anuncio": ""}
+    r = buffer(primero, segundo)
+    assert (r["fuente"], r["messageText"], r["messageId"]) == ("Web", "a b", 2)
+    assert buffer(segundo)["fuente"] == ""
+
+
+def test_los_textos_de_los_enlaces_se_distinguen(monkeypatch):
+    web = {"nombre": "Web", "color": "blue", "texto": "Hola, vengo de la web"}
+    anuncio = {"nombre": "Anuncio", "color": "purple", "texto": ""}
+    for malos, error in (([web], "falta el del anuncio"),
+                         ([anuncio, {**web, "texto": "Hola"}], "al menos 4 palabras"),
+                         ([anuncio, web, {**web, "nombre": "Otra", "texto": "Hola vengo de la web hoy"}],
+                          "esta dentro")):
+        monkeypatch.setattr(b.PERFIL, "ORIGENES", malos)
+        with pytest.raises(SystemExit, match=error):
+            b.origenes()
+
+
+def test_enlaces_para_publicar(tmp_path, capsys):
+    b.main(["--salida", str(tmp_path), "--numero", "51987654321"])
+    salida = capsys.readouterr().out
+    assert "Web: https://wa.me/51987654321?text=Hola%2C%20vi%20su%20p%C3%A1gina%20web" in salida
+    with pytest.raises(SystemExit, match="codigo de pais"):
+        b.main(["--salida", str(tmp_path), "--numero", "+51 987"])
+
+
 def _parse(flujo, tmp_path, respuesta):
     datos = {"input": [{"output": respuesta}],
              "nodos": {"Debounce Message": [{"phoneNumber": "51911222333", "waDisplayName": "Ana W",
-                                             "utmSource": "meta", "utmCampaign": "c1"}]}}
+                                             "fuente": "Anuncio", "anuncio": "c1"}]}}
     r = _correr(flujo[1], "Parse Agent Output", datos, tmp_path)
     return r["salida"][0]["json"], r["avisos"]
 
@@ -285,7 +352,7 @@ def test_parse_separa_la_respuesta_del_json(flujo, tmp_path):
     assert lead["handOffText"] == "Hola Ana, *te ayudo* con la SUNAFIL."
     assert lead["hasReply"] is True and lead["qualified"] is True
     assert lead["contact_name"] == "Ana" and lead["urgente"] == "pide_persona"
-    assert lead["utmSource"] == "meta" and lead["siguientePaso"] == ""
+    assert lead["fuente"] == "Anuncio" and lead["anuncio"] == "c1" and lead["siguientePaso"] == ""
     assert lead["segmento"] == "empresa" and lead["noContactar"] is False
 
 

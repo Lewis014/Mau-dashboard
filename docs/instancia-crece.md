@@ -166,7 +166,18 @@ Para no pisar a MAU, el flujo de Crece usa lo suyo:
 
 La base de conocimiento de Crece es corta, así que va entera en el prompt, en la sección «INFORMACIÓN DE Crece Group», en vez de buscarse en Qdrant como la de MAU. Así el agente no necesita herramientas ni una clave de OpenAI, y no hace una segunda llamada al modelo para buscar. A cambio, el prompt se manda en cada turno: el script corta si `n8n/crece/kb/` pasa de 30.000 caracteres (`TOPE_KB`, unos 8.000 tokens). Cambiar la base es como cambiar el prompt: volver a armar e importar el flujo.
 
-El agente usa Claude Haiku 5.5 (`MODELO_AGENTE` en el script; el de MAU sigue en Haiku 4.5), sin temperatura ni thinking en sus opciones: ese modelo las rechaza, y el script lo revisa. El extractor del dashboard usa el mismo modelo, con `EXTRACT_MODEL` en `.env.crece`; sin esa línea usa Sonnet 4.6. Guarda en `leads_dataset` solo lo que sabe en el turno: contacto, tipo de cliente (en `segmento`, con los mismos valores que el extractor del dashboard), si quedó calificado, el anuncio de origen (UTM), el siguiente paso cuando manda la agenda, el motivo urgente (`prioridad_motivo`), la hora del mensaje (`ultimo_mensaje_lead_at`) y si el cliente pidió que no le escriban (`opt_out`). La calificación fina la llena el dashboard al leer la conversación. El aviso urgente sale una vez por motivo: repetirlo en otro turno no manda otro correo.
+El agente usa Claude Haiku 5.5 (`MODELO_AGENTE` en el script; el de MAU sigue en Haiku 4.5), sin temperatura ni thinking en sus opciones: ese modelo las rechaza, y el script lo revisa. El extractor del dashboard usa el mismo modelo, con `EXTRACT_MODEL` en `.env.crece`; sin esa línea usa Sonnet 4.6. Guarda en `leads_dataset` solo lo que sabe en el turno: contacto, tipo de cliente (en `segmento`, con los mismos valores que el extractor del dashboard), si quedó calificado, de dónde llegó (`fuente_anuncio`), el siguiente paso cuando manda la agenda, el motivo urgente (`prioridad_motivo`), la hora del mensaje (`ultimo_mensaje_lead_at`) y si el cliente pidió que no le escriban (`opt_out`). La calificación fina la llena el dashboard al leer la conversación. El aviso urgente sale una vez por motivo: repetirlo en otro turno no manda otro correo.
+
+### El origen del lead
+
+El flujo anota de dónde llegó el lead en `fuente_anuncio`: Anuncio, Web, Facebook o Instagram (`ORIGENES` en `app/perfiles/crece.py`). El dashboard lo cuenta en el resumen y lo muestra en la ficha, en el filtro «Origen» y en el Excel.
+
+- **Anuncio.** Se reconoce por los datos que Meta manda con el primer mensaje y que Chatwoot 4.18 guarda en el mensaje (`content_attributes.referral`), aunque el cliente cambie el texto. El título y el id del anuncio van en `utm_campaign`. Una publicación sin pauta con botón de WhatsApp cuenta como Facebook o Instagram.
+- **Web, Facebook e Instagram.** Se reconocen por el texto precargado de su enlace, que es distinto en cada sitio. No importan las tildes, las mayúsculas ni los signos, y el cliente puede agregar algo antes o después. Si lo borra, el lead queda «Sin identificar».
+- **El primero manda.** Si el lead vuelve a entrar por otro lado, conserva el origen con que se le reconoció.
+- **Solo lo anota el agente.** Si una persona ya tiene asignada la conversación, o si el agente falla en ese turno, el origen de ese mensaje no se guarda.
+
+Los enlaces para publicar salen del mismo script: `python n8n/crece/build_flujo.py --numero 51XXXXXXXXX`. Si se cambia un texto, hay que volver a armar e importar el flujo y cambiar también el enlace publicado.
 
 ### El seguimiento automático
 
@@ -193,7 +204,7 @@ Los textos no llevan el enlace de la agenda: si el cliente dice que sí, el agen
 
    ```
    python n8n/crece/build_flujo.py --cuenta <id> --bandeja <id> --cred-postgres <id> \
-       --cred-chatwoot <id> --cred-anthropic <id> [--agenda <enlace>]
+       --cred-chatwoot <id> --cred-anthropic <id> [--agenda <enlace>] [--numero <número>]
    ```
 
    Escribe los dos flujos, `n8n/crece/salida/AI Sales Agent Crece.json` y `n8n/crece/salida/Seguimiento Crece.json`, con la base de conocimiento de `n8n/crece/kb/` dentro del prompt del agente. La carpeta `salida/` no se versiona. Sin argumentos arma borradores marcados `(BORRADOR)`: sirven para revisarlos, pero sin la cuenta o la bandeja los dos flujos cortan con un error. La cuenta no tiene valor por defecto.

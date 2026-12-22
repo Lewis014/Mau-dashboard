@@ -12,7 +12,7 @@ docs/instancia-crece.md).
 
     python n8n/crece/build_flujo.py                    # borrador: sin cuenta, bandeja ni credenciales
     python n8n/crece/build_flujo.py --cuenta ID --bandeja ID --cred-postgres ID --cred-chatwoot ID \\
-        --cred-anthropic ID [--agenda URL] [--v4 RUTA] [--reenganche RUTA] [--salida DIR]
+        --cred-anthropic ID [--agenda URL] [--numero 51XXXXXXXXX] [--v4 RUTA] [--reenganche RUTA] [--salida DIR]
 
 Lo propio de Crece sale de app/perfiles/crece.py (prefijo de la memoria, motivos urgentes,
 servicios, marca, agenda y textos del seguimiento), para que los flujos y el dashboard no se
@@ -25,8 +25,10 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parent.parent
@@ -132,12 +134,13 @@ if (Number((body.conversation || {}).inbox_id || body.inbox?.id) !== BANDEJA_CRE
 SQL_UPSERT = """-- Lead de Crece (n8n/crece/build_flujo.py). Parametros: ver queryReplacement.
 INSERT INTO leads_dataset AS l (
   lead_id, session_id, contact_name, email, company_name, tax_id, wa_display_name, industry,
-  segmento, qualified, canal, utm_source, utm_campaign,
+  segmento, qualified, canal, fuente_anuncio, fuente_anuncio_at, utm_campaign,
   siguiente_paso, siguiente_paso_fecha, siguiente_paso_autor, siguiente_paso_at,
   prioridad, prioridad_motivo, prioridad_at, captured_at, updated_at, opt_out, ultimo_mensaje_lead_at)
 VALUES (
   $1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''),
-  NULLIF($9, ''), $10::boolean, 'whatsapp', COALESCE(NULLIF($11, ''), 'organic'), COALESCE($12, ''),
+  NULLIF($9, ''), $10::boolean, 'whatsapp', NULLIF($11::text, ''),
+  CASE WHEN $11::text <> '' THEN NOW() END, COALESCE($12::text, ''),
   NULLIF($13::text, ''),
   CASE WHEN $13::text <> '' THEN (NOW() AT TIME ZONE 'America/Lima')::date END,
   CASE WHEN $13::text <> '' THEN 'bot' END,
@@ -155,8 +158,10 @@ ON CONFLICT (lead_id) DO UPDATE SET
   industry        = COALESCE(EXCLUDED.industry, l.industry),
   segmento        = COALESCE(EXCLUDED.segmento, l.segmento),
   qualified       = EXCLUDED.qualified OR COALESCE(l.qualified, false),
-  utm_source      = COALESCE(l.utm_source, EXCLUDED.utm_source),
-  utm_campaign    = COALESCE(l.utm_campaign, EXCLUDED.utm_campaign),
+  -- El origen es el primero que se reconocio: los tres van juntos y no se pisan.
+  fuente_anuncio    = COALESCE(l.fuente_anuncio, EXCLUDED.fuente_anuncio),
+  fuente_anuncio_at = CASE WHEN l.fuente_anuncio IS NULL THEN EXCLUDED.fuente_anuncio_at ELSE l.fuente_anuncio_at END,
+  utm_campaign      = CASE WHEN l.fuente_anuncio IS NULL THEN EXCLUDED.utm_campaign ELSE l.utm_campaign END,
   opt_out         = l.opt_out OR EXCLUDED.opt_out,
   ultimo_mensaje_lead_at = NOW(),
 {siguiente_paso},
@@ -179,8 +184,8 @@ SQL_UPSERT = SQL_UPSERT.format(
 PARAMS_UPSERT = (
     "={{ [ $json.phone, " + json.dumps(PERFIL.SESSION_PREFIX) + " + $json.phone, $json.contact_name || '', "
     "$json.email || '', $json.company_name || '', $json.tax_id || '', $json.wa_display_name || '', "
-    "$json.industry || '', $json.segmento || '', $json.qualified === true, $json.utmSource || 'organic', "
-    "$json.utmCampaign || '', $json.siguientePaso || '', $json.urgente || '', $json.noContactar === true ] }}"
+    "$json.industry || '', $json.segmento || '', $json.qualified === true, $json.fuente || '', "
+    "$json.anuncio || '', $json.siguientePaso || '', $json.urgente || '', $json.noContactar === true ] }}"
 )
 
 NOTA_ORIGEN = (f"## Flujo de {PERFIL.MARCA['nombre']}\nLo arma `n8n/crece/build_flujo.py`, en el repo del "
@@ -321,6 +326,35 @@ def sin_comentarios(texto: str) -> str:
 
 def leer(nombre: str) -> str:
     return (AQUI / nombre).read_text(encoding="utf-8")
+
+
+def normalizar(texto: str) -> str:
+    """Como normalizar() de origen.js: sin tildes, mayusculas ni signos."""
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFD", texto) if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", " ", sin_tildes.lower()).strip()
+
+
+def origenes() -> list[dict]:
+    """ORIGENES del perfil para origen.js. Cada texto tiene que distinguirse de los demas."""
+    lista = [{"nombre": o["nombre"], "texto": normalizar(o["texto"])} for o in PERFIL.ORIGENES]
+    if PERFIL.ORIGEN_ANUNCIO not in [o["nombre"] for o in lista]:
+        raise SystemExit("ORIGENES: falta el del anuncio (ORIGEN_ANUNCIO)")
+    for o in lista:
+        if o["nombre"] == PERFIL.ORIGEN_ANUNCIO:
+            continue
+        # Uno corto («hola») marcaria a cualquiera que lo escriba por su cuenta.
+        if len(o["texto"].split()) < 4:
+            raise SystemExit(f"ORIGENES: el texto de «{o['nombre']}» necesita al menos 4 palabras")
+        for otro in lista:
+            if otro is not o and f" {o['texto']} " in f" {otro['texto']} ":
+                raise SystemExit(f"ORIGENES: el texto de «{o['nombre']}» esta dentro del de «{otro['nombre']}»")
+    return lista
+
+
+def enlaces(numero: str) -> dict[str, str]:
+    """El enlace de WhatsApp de cada origen, para publicarlo en su sitio."""
+    return {o["nombre"]: f"https://wa.me/{numero}?text={quote(o['texto'], safe='')}"
+            for o in PERFIL.ORIGENES if o["texto"]}
 
 
 def tipos_cliente() -> list[str]:
@@ -515,8 +549,23 @@ def construir(a, v4: dict) -> tuple[dict, list[str]]:
                     FILTRO_CRECE + "const conv   = body.conversation || {};", "Message Extractor")
     js = reemplazar(js, "const inboxId = conv.inbox_id || body.inbox?.id || 1;",
                     "const inboxId = conv.inbox_id || body.inbox?.id;", "Message Extractor")
-    P("Message Extractor")["jsCode"] = inyectar(js, {"CUENTA_CRECE": a.cuenta, "BANDEJA_CRECE": a.bandeja},
-                                                "Message Extractor")
+    # El origen: del anuncio (referral) o del texto del enlace, en vez de las UTM del V4.
+    js = reemplazar(js, "const attrs   = conv.additional_attributes || {};\n", "", "Message Extractor")
+    js = reemplazar(js, "utmSource:             attrs.utm_source || attrs.source_type || 'organic',\n"
+                        "      utmCampaign:           attrs.utm_campaign || attrs.source_id || ''",
+                    "...origenDelMensaje(body)", "Message Extractor")
+    P("Message Extractor")["jsCode"] = inyectar(
+        leer("origen.js") + js,
+        {"CUENTA_CRECE": a.cuenta, "BANDEJA_CRECE": a.bandeja, "ORIGENES": origenes(),
+         "ORIGEN_ANUNCIO": PERFIL.ORIGEN_ANUNCIO}, "Message Extractor")
+    # El texto del enlace suele ser el primero de varios mensajes seguidos, y el buffer se queda con
+    # los datos del ultimo.
+    js = P("Debounce Message")["jsCode"]
+    js = reemplazar(js, "return {\n  ...lastMessage,\n",
+                    "const conOrigen = parsedMessages.find(m => m.fuente) || lastMessage;\n\n"
+                    "return {\n  ...lastMessage,\n  fuente: conOrigen.fuente,\n  anuncio: conOrigen.anuncio,\n",
+                    "Debounce Message")
+    P("Debounce Message")["jsCode"] = js
     js = P("Chatwoot — Process Contact")["jsCode"]
     js = reemplazar(js, "const inboxId = 1;",
                     "// La bandeja del evento: 'Message Extractor' ya dejo pasar solo la de Crece.\n"
@@ -902,6 +951,8 @@ def main(argv=None) -> dict:
     p.add_argument("--cuenta", type=int, help="id de la cuenta de Crece en Chatwoot (sale en su URL)")
     p.add_argument("--bandeja", type=int, help="id de la bandeja de WhatsApp de Crece en Chatwoot")
     p.add_argument("--agenda", default=PERFIL.LINK_DEMO, help="enlace de la agenda (por defecto CRECE_AGENDA_URL)")
+    p.add_argument("--numero", help="numero de WhatsApp de Crece con codigo de pais, solo digitos: imprime "
+                                    "el enlace de cada origen")
     for arg, nombre in ((a, n) for a, n in PROPIAS.values()):
         p.add_argument(f"--cred-{arg}", help=f"id de la credencial «{nombre}» en n8n")
     a = p.parse_args(argv)
@@ -911,6 +962,8 @@ def main(argv=None) -> dict:
         raise SystemExit("--cuenta tiene que ser el id de la cuenta de Crece en Chatwoot")
     if a.agenda and not a.agenda.startswith("https://"):
         raise SystemExit("--agenda tiene que ser un enlace https://")
+    if a.numero and not re.fullmatch(r"[1-9]\d{9,14}", a.numero):
+        raise SystemExit("--numero va con codigo de pais y solo digitos, por ejemplo 51987654321")
 
     v4 = cargar_v4(a.v4)
     base = cargar_reenganche(a.reenganche)
@@ -928,6 +981,10 @@ def main(argv=None) -> dict:
     kb = armar_kb()
     print(f"Base de conocimiento: {len(kb)} documentos dentro del prompt, "
           f"{sum(len(t) for t in kb.values())} de {TOPE_KB} caracteres")
+    if a.numero:
+        print("Enlaces para publicar:")
+        for nombre, url in enlaces(a.numero).items():
+            print(f"  {nombre}: {url}")
     if pendientes:
         print("BORRADOR. Falta, para poder importarlo:\n  " + "\n  ".join(pendientes))
     prov = provisionales()

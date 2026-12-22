@@ -30,6 +30,8 @@ r["props"] = sorted(backfill.EXTRACT_TOOL["input_schema"]["properties"])
 r["feature_cols"] = sorted(backfill.FEATURE_COLS)
 r["enum_servicios"] = backfill.EXTRACT_TOOL["input_schema"]["properties"]["modulos_interes"]["items"]["enum"]
 r["servicios"] = list(PERFIL.MODULOS)
+r["front_origenes"] = [o["v"] for o in datos_front()["origenes"]]
+r["filtro_origen"] = [list(main._filtros_leads(*[None] * 10, fuente=v)) for v in ("Web", "sin_identificar", None)]
 r["front_etiquetas"] = [g["key"] for g in datos_front()["etiquetas"]]
 
 data = backfill.normalize({"segmento": "empresa", "trabajadores": 4, "modulos_interes": None,
@@ -99,6 +101,11 @@ def test_perfil_crece():
     assert r["props"] == r["feature_cols"]
     assert r["enum_servicios"] == r["servicios"]
     assert r["front_etiquetas"] == ["estado", "responsable", "canal"]
+    assert r["front_origenes"] == ["Anuncio", "Web", "Facebook", "Instagram"]
+    (web, args), (sin, sin_args), (todo, _) = r["filtro_origen"]
+    assert web.endswith("fuente_anuncio = $1") and args == ["Web"]
+    assert sin.endswith("fuente_anuncio IS NULL") and sin_args == []
+    assert "fuente_anuncio" not in todo
     assert r["placeholders"] == r["args"] == 28
     assert r["brief"]["modulos"] == [{"nombre": "Planilla", "desc": r["brief"]["modulos"][0]["desc"]}]
     assert r["brief"]["siguiente_paso"]["link"] == ""

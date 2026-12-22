@@ -32,6 +32,9 @@ for (const [f, on] of Object.entries(FUNCIONES)) if (!on) document.body.classLis
    usa el backend. Filtros, badges, botones y las listas del dashboard se generan desde aqui.
    v = slug guardado en BD, l = etiqueta visible, c = sufijo de las clases badge-/sel-/dot-. */
 const TAG_GROUPS = PERFIL.etiquetas;
+/* Origen automatico del lead (ORIGENES del perfil, columna fuente_anuncio). El perfil que no lo
+   declara no tiene ni la lista del dashboard ni el filtro. */
+const ORIGENES = PERFIL.origenes || [];
 /* Estado comercial que trae el sync desde mau-web (app/sync_planes.py). No se edita a
    mano: es un hecho del sistema de suscripciones, no una opinion del vendedor. */
 const PLAN_ESTADOS = [
@@ -454,11 +457,25 @@ async function loadDashboard() {
   const porTag = s.por_tag || {};
   // Un lead con varias etiquetas cuenta en cada una: los grupos no suman el total, y por
   // eso el pendiente de etiquetar va como lista aparte al final.
-  $('outcome-grid').innerHTML = TAG_GROUPS.map(g => barlist(g.label,
+  $('outcome-grid').innerHTML = listaOrigen(s) + TAG_GROUPS.map(g => barlist(g.label,
     g.tags.map(t => ({ l: t.l, c: t.c, n: porTag[t.v] || 0, onclick: `goLeadsFiltered('${t.v}')` })),
   )).join('') + barlist('Pendientes', [
     { l: 'Sin etiquetar', c: 'gray', n: s.sin_etiquetas || 0, onclick: "nav('etiquetado')", pendiente: true },
   ], 'con conversación y sin etiqueta');
+}
+
+/* De donde llegaron los leads. A diferencia de las etiquetas, esta lista si suma el total. */
+function listaOrigen(s) {
+  if (!ORIGENES.length) return '';
+  const por = s.por_fuente_anuncio || {};
+  const conocidos = Object.values(por).reduce((a, b) => a + b, 0);
+  const color = Object.fromEntries(ORIGENES.map(o => [o.v, o.c]));
+  // Tambien los que ya no estan en el perfil: si no, la suma no daria el total.
+  const nombres = [...ORIGENES.map(o => o.v), ...Object.keys(por).filter(v => !(v in color))];
+  return barlist('Origen', [
+    ...nombres.map(v => ({ l: v, c: color[v] || 'slate', n: por[v] || 0, onclick: `goLeadsOrigen('${esc(v)}')` })),
+    { l: 'Sin identificar', c: 'gray', n: Math.max(0, (s.total || 0) - conocidos), onclick: "goLeadsOrigen('sin_identificar')" },
+  ]);
 }
 
 /* Barra apilada: un segmento por estado, proporcional a cuantos leads hay en el. Debajo,
@@ -503,6 +520,18 @@ function goLeadsFiltered(tag) {
   }
   $('f-plan').value = '';
   $('f-seg').value = '';
+  ponerOrigen('');
+  page = 0;
+  nav('leads');
+}
+
+function ponerOrigen(valor) { if ($('f-fuente')) $('f-fuente').value = valor; }
+
+function goLeadsOrigen(valor) {
+  for (const g of TAG_GROUPS) $(`f-tag-${g.key}`).value = '';
+  $('f-plan').value = '';
+  $('f-seg').value = '';
+  ponerOrigen(valor);
   page = 0;
   nav('leads');
 }
@@ -511,6 +540,7 @@ function goLeadsPlan(estado) {
   for (const g of TAG_GROUPS) $(`f-tag-${g.key}`).value = '';
   $('f-plan').value = estado;
   $('f-seg').value = '';
+  ponerOrigen('');
   page = 0;
   nav('leads');
 }
@@ -519,6 +549,7 @@ function goLeadsSeguimiento(valor) {
   for (const g of TAG_GROUPS) $(`f-tag-${g.key}`).value = '';
   $('f-plan').value = '';
   $('f-seg').value = valor;
+  ponerOrigen('');
   page = 0;
   nav('leads');
 }
@@ -1111,6 +1142,8 @@ const PRIORIDADES = [
 ];
 
 const FILTROS_EXTRA = [
+  ...(ORIGENES.length ? [{ id: 'f-fuente', label: 'Origen',
+      opts: [...ORIGENES.map(o => [o.v, o.v]), ['sin_identificar', 'Sin identificar']] }] : []),
   { id: 'f-plan',      label: 'Plan',        opts: PLAN_ESTADOS.map(p => [p.v, p.l]), fn: 'plan_mau' },
   { id: 'f-seg',       label: 'Seguimiento', opts: SEG_FILTROS.map(s => [s.v, s.l]) },
   { id: 'f-qualified', label: 'Calificado',  opts: [['true', 'Sí'], ['false', 'No']] },
@@ -1198,11 +1231,13 @@ function paramsLeads() {
   const seg  = $('f-seg').value;
   const camp = $('f-campana').value;
   const prio = $('f-prioridad').value;
+  const fuente = $('f-fuente')?.value;
   const q    = textoBusqueda();
   if (tags.length) params.set('tags', tags.join(','));
   if (plan)    params.set('plan_estado', plan);
   if (camp)    params.set('campana', camp);
   if (prio)    params.set('prioridad', prio);
+  if (fuente)  params.set('fuente', fuente);
   if (qual)    params.set('qualified', qual);
   if (sort)    params.set('sort', sort);
   if (seg)     params.set('seguimiento', seg);
