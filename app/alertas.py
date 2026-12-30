@@ -635,9 +635,9 @@ SELECT lead_id, contact_name, wa_display_name, company_name, perfil, num_ruc_ran
 
 MOTIVOS_URGENTES = {
     "confirmar_hora": "Pidió cita: confirmarle la hora exacta y mandarle el enlace",
-    "pase_a_diego": "Pidió hablar con alguien (o volvió a pedir el precio). El bot le dijo que le escribes hoy desde el +51 974 615 342",
+    "pase_a_diego": "Pidió hablar con alguien (o volvió a pedir el precio). El bot le dijo que le escribes desde el +51 974 615 342",
     "hora_llamada": "Dijo a qué hora quiere que lo llames. El bot no la confirmó: escríbele para fijarla",
-    "ya_agendo": "Dice que ya agendó o que no le llegó la confirmación. El bot le dijo que le escribes en un rato",
+    "ya_agendo": "Dice que ya agendó o que no le llegó la confirmación. El bot le dijo que le escribes para confirmarlo",
     "campana_empresa_p1": "Lead prioritario (equipo propio, más de 300 comprobantes o varias empresas). Ya tiene el enlace de la llamada",
     "campana_mediana": "Empresa mediana (más de 5 razones sociales o usa un ERP): no ofrecerle la prueba. Ya tiene el enlace de la llamada",
     "campana_startup_p1": "Startup que factura S/1 M o más al año. Ya tiene el enlace de la llamada",
